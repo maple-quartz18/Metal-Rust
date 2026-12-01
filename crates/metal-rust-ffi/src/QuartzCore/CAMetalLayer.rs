@@ -243,6 +243,14 @@ impl Drawable {
         }
     }
 
+    /// Returns the underlying retained Core Animation Metal drawable.
+    ///
+    /// This is an audited interoperability escape hatch for `wgpu-hal`.
+    #[doc(hidden)]
+    pub fn as_cametal_drawable(&self) -> &ProtocolObject<dyn CAMetalDrawable> {
+        &*self.inner
+    }
+
     /// Returns the texture backing this drawable.
     #[must_use]
     pub fn texture(&self) -> Texture {

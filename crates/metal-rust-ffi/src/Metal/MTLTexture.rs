@@ -393,6 +393,14 @@ impl Texture {
         }
     }
 
+    /// Returns the underlying retained Metal texture protocol object.
+    ///
+    /// This is an audited interoperability escape hatch for `wgpu-hal`.
+    #[doc(hidden)]
+    pub fn as_mtl_texture(&self) -> &ProtocolObject<dyn MTLTexture> {
+        &*self.inner
+    }
+
     pub(crate) fn from_any_object(inner: Retained<AnyObject>) -> Result<Self, Error> {
         // SAFETY: callers use this only for Objective-C selectors whose SDK
         // declaration returns an object conforming to MTLTexture.

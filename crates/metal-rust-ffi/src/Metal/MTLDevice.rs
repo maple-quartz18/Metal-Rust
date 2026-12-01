@@ -141,6 +141,16 @@ impl Device {
         }
     }
 
+    /// Returns the underlying retained Metal device protocol object.
+    ///
+    /// This is an audited interoperability escape hatch for `wgpu-hal`.
+    /// Callers must not call unsafe Objective-C ownership operations on the
+    /// returned reference.
+    #[doc(hidden)]
+    pub fn as_mtl_device(&self) -> &ProtocolObject<dyn MTLDevice> {
+        &*self.inner
+    }
+
     pub(crate) fn from_any_object(inner: Retained<AnyObject>) -> Result<Self, Error> {
         // SAFETY: generated callers use this only for selectors declared to
         // return an object conforming to MTLDevice.
