@@ -529,3 +529,12 @@ It records 36 passed, 3 explicitly skipped, and 1 partial scenario. The
 interpolation partial is unchanged; window pixels and Metal 4 presented-time
 checks passed. The report maps event signal/wait, queue residency, compute
 dispatch/argument binding, and indirect render to this cross-queue scenario.
+
+After PR #41 merged, the clean-main suite was rerun at revision
+`39122f3c0063bd8df7557ad85c529010889bf9bf` on the same M6 host with Metal API
+Validation and the main-thread window smoke enabled. Its report is
+`/Volumes/LexarSSD/Library/metal-rust-test-target/hardware-report-main-after-pr41-2026-12-17.json`.
+It records 36 passed, 3 explicitly skipped, and 1 partial scenario; 159
+declarations exercised, 14 partial, and 5,053 not verified. The cross-queue
+compute-to-indirect-render readback passed again. The interpolation partial is
+unchanged, and window pixels plus the Metal 4 presented-time check passed.
