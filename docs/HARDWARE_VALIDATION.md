@@ -106,7 +106,7 @@ scenario only, not exhaustive API coverage.
 | MetalFX spatial scaling | Legacy MetalFX and Metal 4 constant-image GPU output readbacks. | Passed for the exercised inputs |
 | MetalFX temporal scaling | Legacy MetalFX constant-image readback; Metal 4 changing-frame readback with retained history. | Passed for the exercised inputs |
 | MetalFX temporal denoising | Metal 4 checkerboard output readback and variance check. | Passed for the exercised input |
-| MetalFX frame interpolation | Static-frame readback succeeds. A moving-bar test with previous/current color, depth, and motion-vector textures returns readable nonblank output, but the expected midpoint is absent: 0/10 leading-edge pixels and 10/10 current-only trailing pixels. | Partial; dynamic interpolation not demonstrated |
+| MetalFX frame interpolation | Static-frame readback succeeds. The moving-bar test now runs two frames through the associated MTL4 temporal scaler, checks both scaled frames, seeds interpolator history, then encodes the previous/current pair with depth and motion vectors. Output is readable, but the expected midpoint is absent: 0/10 leading-edge pixels and 10/10 current-only trailing pixels. | Partial; dynamic interpolation not demonstrated |
 
 The three skips are explicit environment constraints, not successful feature
 tests: capture destinations are not supported by the installed capture runtime
@@ -118,9 +118,19 @@ are recorded above so that skipped worker-thread cases are not mistaken for
 missing main-thread coverage.
 
 These MetalFX cases do not establish image quality for arbitrary motion,
-exposure, jitter, noise, or scene content. In particular, the dynamic
-interpolation result remains unresolved despite the basic static/readback path
-passing.
+exposure, jitter, noise, or scene content. The initial dynamic interpolation
+test associated a temporal scaler but did not pass the scaler's output frames
+to the interpolator. The corrected scaler-to-interpolator path still returns
+the current frame in the moving-bar check on this host; this records an
+unresolved integration result, not proof of a MetalFX runtime defect.
+
+The corrected candidate was rerun on the same M6 host after PR #17. Its report
+is `/Volumes/LexarSSD/Library/metal-rust-test-target/hardware-report-scaled-interpolation-2026-12-17.json`;
+the JSON records the exact source revision and hashes of the modified test and
+this document. Counts remain 31 passed, 3 skipped, and 2 partial. The temporal
+scaler readbacks confirm the previous and current bars survive scaling at their
+expected output positions; the subsequent interpolation output still matches
+the current-only bar pattern.
 
 Window handling requires a borrowed `raw_window_handle::WindowHandle`, held
 while attaching the layer. Raw handles have no lifetime guarantee and are not

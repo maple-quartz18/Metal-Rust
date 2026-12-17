@@ -1797,7 +1797,7 @@ fn metal4fx_interpolator_static_frames_readback() {
 #[test]
 fn metal4fx_interpolator_motion_frame_readback() {
     use metal_rust::metal::{ResidencyAllocation, ResidencySetDescriptor};
-    use metal_rust::metal_fx::FrameInterpolatorDescriptor;
+    use metal_rust::metal_fx::{FrameInterpolatorDescriptor, TemporalScalerDescriptor};
     use metal_rust::metal4::{BufferImageLayout, TextureRegionSelection};
     let device = Device::system_default().expect("default Metal device");
     if !FrameInterpolatorDescriptor::supports_metal4_fx(&device).unwrap() {
@@ -1820,6 +1820,22 @@ fn metal4fx_interpolator_motion_frame_readback() {
     let compiler = device
         .new_mtl4_compiler(&metal_rust::metal4::CompilerDescriptor::new().unwrap())
         .unwrap();
+    let scaler_desc = TemporalScalerDescriptor::new().unwrap();
+    scaler_desc
+        .configure(
+            PixelFormat::RGBA8_UNORM,
+            PixelFormat::PixelFormatR32Float,
+            PixelFormat::RG16_FLOAT,
+            PixelFormat::RGBA8_UNORM,
+            64,
+            64,
+            128,
+            128,
+        )
+        .unwrap();
+    let temporal_scaler = scaler_desc.new_mtl4_scaler(&device, &compiler).unwrap();
+    let scaler_view = temporal_scaler.as_frame_interpolatable_scaler();
+    desc.set_scaler(Some(&scaler_view)).unwrap();
     let fx = desc.new_frame_interpolator(&device, &compiler).unwrap();
     fx.set_motion_vector_scale_x(2.0).unwrap();
     fx.set_motion_vector_scale_y(2.0).unwrap();
@@ -1830,13 +1846,13 @@ fn metal4fx_interpolator_motion_frame_readback() {
     fx.set_aspect_ratio(1.0).unwrap();
 
     fn moving_bar(left: usize) -> Vec<u8> {
-        let mut bytes = vec![0_u8; 128 * 128 * 4];
+        let mut bytes = vec![0_u8; 64 * 64 * 4];
         for pixel in bytes.as_chunks_mut::<4>().0 {
             pixel[3] = 255;
         }
-        for y in 48..80 {
-            for x in left..left + 40 {
-                let offset = (y * 128 + x) * 4;
+        for y in 24..40 {
+            for x in left..left + 20 {
+                let offset = (y * 64 + x) * 4;
                 bytes[offset..offset + 4].copy_from_slice(&[255, 255, 255, 255]);
             }
         }
@@ -1851,8 +1867,10 @@ fn metal4fx_interpolator_motion_frame_readback() {
             .new_texture(&TextureDescriptor::new_2d(format, width, height, storage, usage).unwrap())
             .unwrap()
     };
-    let previous = make(PixelFormat::RGBA8_UNORM, 128, 128, ResourceOptions::SHARED);
-    let current = make(PixelFormat::RGBA8_UNORM, 128, 128, ResourceOptions::SHARED);
+    let previous_input = make(PixelFormat::RGBA8_UNORM, 64, 64, ResourceOptions::SHARED);
+    let current_input = make(PixelFormat::RGBA8_UNORM, 64, 64, ResourceOptions::SHARED);
+    let previous = make(PixelFormat::RGBA8_UNORM, 128, 128, ResourceOptions::PRIVATE);
+    let current = make(PixelFormat::RGBA8_UNORM, 128, 128, ResourceOptions::PRIVATE);
     let depth = make(
         PixelFormat::PixelFormatR32Float,
         64,
@@ -1861,11 +1879,11 @@ fn metal4fx_interpolator_motion_frame_readback() {
     );
     let motion = make(PixelFormat::RG16_FLOAT, 64, 64, ResourceOptions::SHARED);
     let output = make(PixelFormat::RGBA8_UNORM, 128, 128, ResourceOptions::PRIVATE);
-    previous
-        .replace_region_2d(Region::new_2d(0, 0, 128, 128), 0, &moving_bar(40), 512)
+    previous_input
+        .replace_region_2d(Region::new_2d(0, 0, 64, 64), 0, &moving_bar(20), 256)
         .unwrap();
-    current
-        .replace_region_2d(Region::new_2d(0, 0, 128, 128), 0, &moving_bar(60), 512)
+    current_input
+        .replace_region_2d(Region::new_2d(0, 0, 64, 64), 0, &moving_bar(30), 256)
         .unwrap();
     depth
         .replace_region_2d(
@@ -1886,7 +1904,6 @@ fn metal4fx_interpolator_motion_frame_readback() {
     motion
         .replace_region_2d(Region::new_2d(0, 0, 64, 64), 0, &motion_bytes, 256)
         .unwrap();
-    fx.set_prev_color_texture(Some(&previous)).unwrap();
     fx.set_depth_texture(Some(&depth)).unwrap();
     fx.set_motion_texture(Some(&motion)).unwrap();
     fx.set_output_texture(Some(&output)).unwrap();
@@ -1899,6 +1916,8 @@ fn metal4fx_interpolator_motion_frame_readback() {
         .unwrap();
     residency
         .add_allocations(&[
+            ResidencyAllocation::Texture(&previous_input),
+            ResidencyAllocation::Texture(&current_input),
             ResidencyAllocation::Texture(&previous),
             ResidencyAllocation::Texture(&current),
             ResidencyAllocation::Texture(&depth),
@@ -1910,7 +1929,75 @@ fn metal4fx_interpolator_motion_frame_readback() {
     residency.commit().unwrap();
     let queue = device.new_mtl4_command_queue().unwrap();
     queue.add_residency_set(&residency).unwrap();
-    for (color, reset) in [(&previous, true), (&current, false)] {
+    temporal_scaler.set_depth_texture(Some(&depth)).unwrap();
+    temporal_scaler.set_motion_texture(Some(&motion)).unwrap();
+    temporal_scaler.set_input_content_width(64).unwrap();
+    temporal_scaler.set_input_content_height(64).unwrap();
+    // Feed the interpolator the actual outputs from the associated temporal
+    // scaler, and verify each output still contains its frame's moving bar.
+    for (color, scaled, reset) in [
+        (&previous_input, &previous, true),
+        (&current_input, &current, false),
+    ] {
+        temporal_scaler.set_color_texture(Some(color)).unwrap();
+        temporal_scaler.set_output_texture(Some(scaled)).unwrap();
+        temporal_scaler.set_reset(reset).unwrap();
+        let allocator = device.new_mtl4_command_allocator().unwrap();
+        let mut cmd = device
+            .new_mtl4_command_buffer()
+            .unwrap()
+            .begin(&allocator, None)
+            .unwrap();
+        temporal_scaler.encode_to_command_buffer(&mut cmd).unwrap();
+        queue
+            .submit(vec![cmd.end().unwrap()], None)
+            .unwrap()
+            .wait()
+            .unwrap();
+    }
+    for (scaled, expected_x) in [(&previous, 60), (&current, 80)] {
+        let allocator = device.new_mtl4_command_allocator().unwrap();
+        let mut cmd = device
+            .new_mtl4_command_buffer()
+            .unwrap()
+            .begin(&allocator, None)
+            .unwrap();
+        let encoder = cmd.compute_encoder().unwrap();
+        encoder
+            .copy_texture_to_buffer(
+                scaled,
+                TextureRegionSelection {
+                    slice: 0,
+                    level: 0,
+                    region: Region::new_2d(0, 0, 128, 128),
+                },
+                &buffer,
+                BufferImageLayout {
+                    offset: 0,
+                    bytes_per_row: 512,
+                    bytes_per_image: 65536,
+                },
+                None,
+            )
+            .unwrap();
+        encoder.end().unwrap();
+        queue
+            .submit(vec![cmd.end().unwrap()], None)
+            .unwrap()
+            .wait()
+            .unwrap();
+        let scaled_pixels = buffer.read(0, 65536).unwrap();
+        assert!(
+            scaled_pixels[(64 * 128 + expected_x) * 4] > 128,
+            "temporal scaler did not preserve the moving bar near x={expected_x}"
+        );
+    }
+    // Seed this interpolator's own history before asking it to use the prior
+    // frame; shouldResetHistory=false requires a previous encode on this object.
+    for (color, previous_color, reset) in
+        [(&previous, &previous, true), (&current, &previous, false)]
+    {
+        fx.set_prev_color_texture(Some(previous_color)).unwrap();
         fx.set_color_texture(Some(color)).unwrap();
         fx.set_should_reset_history(reset).unwrap();
         let allocator = device.new_mtl4_command_allocator().unwrap();
