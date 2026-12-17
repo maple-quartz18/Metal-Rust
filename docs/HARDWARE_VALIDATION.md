@@ -557,3 +557,12 @@ declarations exercised, 15 partial, and 5,052 not verified. The report now
 associates `FrameInterpolatorBase::set_depth_reversed` with the partial hardware
 scenario so the configuration itself is recorded even though the image result
 is unresolved.
+
+After PR #43 merged, clean main at revision
+`7e2a014d47a2cdd27b41211417c00aa0410b873d` was rerun on the M6 host with Metal
+API Validation and the window smoke. The artifact is
+`/Volumes/LexarSSD/Library/metal-rust-test-target/hardware-report-main-after-pr43-2026-12-17.json`.
+It records 36 passed, 3 explicitly skipped, and 1 partial scenario; 159
+declarations exercised, 15 partial, and 5,052 not verified. Reverse-Z and
+foreground/background depth readback checks pass, while dynamic interpolation
+remains unresolved. Window pixels and the Metal 4 presented-time check pass.
