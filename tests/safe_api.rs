@@ -1907,6 +1907,20 @@ fn metal4fx_interpolator_motion_frame_readback() {
     fx.set_depth_texture(Some(&depth)).unwrap();
     fx.set_motion_texture(Some(&motion)).unwrap();
     fx.set_output_texture(Some(&output)).unwrap();
+    assert_eq!(
+        fx.depth_texture().unwrap().unwrap().gpu_resource_id(),
+        depth.gpu_resource_id()
+    );
+    assert_eq!(
+        fx.motion_texture().unwrap().unwrap().gpu_resource_id(),
+        motion.gpu_resource_id()
+    );
+    assert_eq!(
+        fx.output_texture().unwrap().unwrap().gpu_resource_id(),
+        output.gpu_resource_id()
+    );
+    assert_eq!(fx.motion_vector_scale_x().unwrap(), 2.0);
+    assert_eq!(fx.motion_vector_scale_y().unwrap(), 2.0);
 
     let buffer = device
         .new_buffer(128 * 128 * 4, ResourceOptions::SHARED)
@@ -2000,6 +2014,15 @@ fn metal4fx_interpolator_motion_frame_readback() {
         fx.set_prev_color_texture(Some(previous_color)).unwrap();
         fx.set_color_texture(Some(color)).unwrap();
         fx.set_should_reset_history(reset).unwrap();
+        assert_eq!(
+            fx.prev_color_texture().unwrap().unwrap().gpu_resource_id(),
+            previous_color.gpu_resource_id()
+        );
+        assert_eq!(
+            fx.color_texture().unwrap().unwrap().gpu_resource_id(),
+            color.gpu_resource_id()
+        );
+        assert_eq!(fx.should_reset_history().unwrap(), reset);
         let allocator = device.new_mtl4_command_allocator().unwrap();
         let mut cmd = device
             .new_mtl4_command_buffer()

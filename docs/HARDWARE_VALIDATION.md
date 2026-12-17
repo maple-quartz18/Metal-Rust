@@ -163,3 +163,25 @@ Window handling requires a borrowed `raw_window_handle::WindowHandle`, held
 while attaching the layer. Raw handles have no lifetime guarantee and are not
 accepted by the safe interface. Test the library on other OS releases and GPU
 families before generalising results from any one machine.
+
+## Post-PR #20 interpolation binding audit — 2026-12-17
+
+At base revision `8c477fc5b850439f4079a06e1782dc269eb3fdcf`, the
+motion-frame scenario now checks the Metal resource IDs returned by the
+interpolator for `depthTexture`, `motionTexture`, `outputTexture`,
+`prevColorTexture`, and `colorTexture`. It also checks the assigned motion
+vector scales and `shouldResetHistory` value. Those assertions pass on the M6
+hardware, confirming that the Rust setters bind and retain the exact requested
+resources and scalar settings. The generated output still matches the current
+bar (`leading=0/10`, `trailing=10/10`), so dynamic interpolation remains
+unverified.
+
+An exploratory same-command-buffer attempt that supplied low-resolution color
+inputs while associating the temporal scaler failed its independent scaler
+output-position check; it was discarded. Removing the scaler association while
+feeding separately verified scaled frames also left the output current-only.
+Neither experiment identifies a MetalFX runtime defect. The latest complete
+hardware report, including the binding assertions and the main-thread window
+check, is
+`/Volumes/LexarSSD/Library/metal-rust-test-target/hardware-report-interpolator-bindings-2026-12-17.json`.
+It records 32 passed, 3 skipped with explicit reasons, and 1 partial.
