@@ -568,3 +568,21 @@ interpolator still returns the current bar (`x=60..=99`, centroid `79.5`), so
 dynamic interpolation remains unresolved. This report was generated from base
 revision `e175f41b40ccbdcf2f66a3b8368ecdff68a13193` with the three listed working
 tree changes.
+
+## Clean-main rerun after PR #45 — 2026-12-17
+
+After merging the interpolation depth-fixture correction, the hardware suite
+was rerun from clean main at revision
+`41bbc9ab65a3f0f5f9bed755a2b56163d04dca15` on Apple M6/macOS 27.2.1 with
+Metal API Validation and the main-thread window smoke enabled. The report is
+`/Volumes/LexarSSD/Library/metal-rust-test-target/hardware-report-main-after-pr45-2026-12-17.json`.
+It records 36 passed, 3 explicitly skipped, and 1 partial scenario; 160
+declarations exercised, 14 partial, and 5,052 not verified. The moving-depth
+fixture and reverse-Z setting are now exercised by the dynamic interpolation
+scenario, and GPU readback confirms foreground depth `1.0` and background
+`0.0`. Interpolation remains partial: output still matches the current frame
+(`x=60..=99`, centroid `79.5`). The main-thread window smoke confirms visible
+screen pixels and the Metal 4 presented-time callback. Capture remains skipped
+because neither runtime destination is supported in this process; two
+CAMetalLayer unit tests remain skipped on libtest worker threads, with their
+equivalent paths exercised by the main-thread smoke.
