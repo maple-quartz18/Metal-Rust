@@ -611,3 +611,20 @@ interpolator partial remains unchanged. Window pixels and the Metal 4
 presented-time check passed. This report was generated from base revision
 `d1a10258aefa3cf8c5e101ce5caf2ed46e5175c5` with the three listed working tree
 changes.
+
+## Clean-main rerun after PR #48 — 2026-12-17
+
+The hardware suite was rerun from clean main at revision
+`52398144492987279af2ba02abae8d06a09ec5f9` on Apple M6/macOS 27.2.1 with
+Metal API Validation and the main-thread window smoke enabled. The final report
+is
+`/Volumes/LexarSSD/Library/metal-rust-test-target/hardware-report-main-after-pr48-2026-12-17.json`.
+It records an empty working tree and no changed-file hashes, 37 passed, 3
+explicitly skipped, and 1 partial scenario; 161 declarations exercised, 14
+partial, and 5,051 not verified. GPU-generated indirect compute dispatch and
+its 24-byte range check pass again. The three skips retain explicit reasons:
+GPU capture destinations are unavailable in this process, and two
+CAMetalLayer tests require the main thread (their equivalent paths pass in the
+window smoke). The moving-frame interpolator remains partial with current-frame
+output only. Window pixels are visible and the Metal 4 presented-time callback
+passes. The window smoke's generated build directory was removed after the run.
