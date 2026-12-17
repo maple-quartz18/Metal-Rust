@@ -538,3 +538,22 @@ It records 36 passed, 3 explicitly skipped, and 1 partial scenario; 159
 declarations exercised, 14 partial, and 5,053 not verified. The cross-queue
 compute-to-indirect-render readback passed again. The interpolation partial is
 unchanged, and window pixels plus the Metal 4 presented-time check passed.
+
+## MetalFX moving-depth input follow-up — 2026-12-17
+
+The synthetic moving-bar scene now gives the foreground bar and background
+different depth values and explicitly sets reverse-Z on both the temporal
+scaler and frame interpolator. This matches the SDK's documented default depth
+convention (zero is far) and avoids using one constant depth for foreground and
+background. On Apple M6, the interpolation output remains current-frame-only:
+the readback bounds are still `60..=99` with centroid `79.5`. This rules out
+the uniform-depth input as the sole cause, but leaves dynamic interpolation
+unverified.
+
+The full candidate report is
+`/Volumes/LexarSSD/Library/metal-rust-test-target/hardware-report-interpolation-depth-2026-12-17.json`.
+It records 36 passed, 3 explicitly skipped, and 1 partial scenario; 159
+declarations exercised, 15 partial, and 5,052 not verified. The report now
+associates `FrameInterpolatorBase::set_depth_reversed` with the partial hardware
+scenario so the configuration itself is recorded even though the image result
+is unresolved.

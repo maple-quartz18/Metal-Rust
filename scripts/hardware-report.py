@@ -57,6 +57,7 @@ EXERCISED = {
     'metal_fx::FrameInterpolatorBase::set_motion_vector_scale_x': 'metal4fx_interpolator_motion_frame_readback',
     'metal_fx::FrameInterpolatorBase::set_motion_vector_scale_y': 'metal4fx_interpolator_motion_frame_readback',
     'metal_fx::FrameInterpolatorBase::set_delta_time': 'metal4fx_interpolator_motion_frame_readback',
+    'metal_fx::FrameInterpolatorBase::set_depth_reversed': 'metal4fx_interpolator_motion_frame_readback',
     'metal_fx::FrameInterpolatorBase::set_near_plane': 'metal4fx_interpolator_motion_frame_readback',
     'metal_fx::FrameInterpolatorBase::set_far_plane': 'metal4fx_interpolator_motion_frame_readback',
     'metal_fx::FrameInterpolatorBase::set_field_of_view': 'metal4fx_interpolator_motion_frame_readback',

@@ -1285,13 +1285,15 @@ fn metalfx_temporal_constant_image_readback() {
             256,
         )
         .unwrap();
+    let mut depth_bytes = vec![0_u8; 64 * 64 * 4];
+    for y in 24..40 {
+        for x in 30..50 {
+            let offset = (y * 64 + x) * 4;
+            depth_bytes[offset..offset + 4].copy_from_slice(&1.0_f32.to_ne_bytes());
+        }
+    }
     depth
-        .replace_region_2d(
-            Region::new_2d(0, 0, 64, 64),
-            0,
-            &0.5_f32.to_ne_bytes().repeat(64 * 64),
-            256,
-        )
+        .replace_region_2d(Region::new_2d(0, 0, 64, 64), 0, &depth_bytes, 256)
         .unwrap();
     motion
         .replace_region_2d(
@@ -1913,6 +1915,7 @@ fn metal4fx_interpolator_static_frames_readback() {
     fx.set_delta_time(1.0 / 60.0).unwrap();
     fx.set_near_plane(0.1).unwrap();
     fx.set_far_plane(100.0).unwrap();
+    fx.set_depth_reversed(true).unwrap();
     fx.set_field_of_view(60.0).unwrap();
     fx.set_aspect_ratio(1.0).unwrap();
     let buffer = device.new_buffer(65536, ResourceOptions::SHARED).unwrap();
@@ -2188,6 +2191,7 @@ fn metal4fx_interpolator_motion_frame_readback() {
     queue.add_residency_set(&residency).unwrap();
     temporal_scaler.set_depth_texture(Some(&depth)).unwrap();
     temporal_scaler.set_motion_texture(Some(&motion)).unwrap();
+    temporal_scaler.set_depth_reversed(true).unwrap();
     temporal_scaler.set_input_content_width(64).unwrap();
     temporal_scaler.set_input_content_height(64).unwrap();
     // Feed the interpolator the actual outputs from the associated temporal
