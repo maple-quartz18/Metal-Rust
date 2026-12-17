@@ -2660,6 +2660,13 @@ fn metal4_compiler_render_triangle_readback() {
         height: 4,
     })
     .unwrap();
+    enc.set_scissor_rects(&[metal_rust::metal::ScissorRect {
+        x: 2,
+        y: 0,
+        width: 1,
+        height: 4,
+    }])
+    .unwrap();
     enc.draw_indexed_primitives(
         metal_rust::PrimitiveType::Triangle,
         3,

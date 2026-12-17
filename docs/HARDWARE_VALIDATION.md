@@ -324,14 +324,15 @@ report artifact is
 
 ## Metal 4 scissor-test verification — 2026-12-17
 
-Extended the Metal 4 compiler/render/readback scenario with a scissor rectangle
-at `(2, 0)` sized `1x4` on a `4x4` attachment. The viewport covers the right
-half, while the scissor permits only its first column. Pixel readback confirms
-the left half remains green from the first draw, column 2 is red from the
-scissored draw, and column 3 stays at the black clear color. The test ran on
-Apple M6 with Metal API Validation enabled. The SDK declaration in
+Extended the Metal 4 compiler/render/readback scenario with both a scissor
+rectangle and the scissor-rectangle array API, using an in-bounds rectangle at
+`(2, 0)` sized `1x4` on a `4x4` attachment. The viewport covers the right half,
+while the scissor permits only its first column. Pixel readback confirms the
+left half remains green from the first draw, column 2 is red from the scissored
+draw, and column 3 stays at the black clear color. The test ran on Apple M6
+with Metal API Validation enabled. The SDK declaration in
 `MTL4RenderCommandEncoder.h` says the rectangle must lie completely within the
-render attachment; this test uses an in-bounds rectangle.
+render attachment; this test uses an in-bounds rectangle and one array entry.
 
 The candidate full hardware report is
 `/Volumes/LexarSSD/Library/metal-rust-test-target/hardware-report-scissor-candidate-2026-12-17.json`.
@@ -339,3 +340,13 @@ It records 35 passed, 3 skipped, and 1 partial scenario; 153 declarations
 exercised, 14 partial, and 5,059 not verified. The main-thread window pixels
 and presented-time checks passed. The report's source revision is the parent
 commit, with hashes for the three candidate changes recorded in the JSON.
+
+The one-element `setScissorRects` path was added and verified on the same M6
+render target; readback still shows only column 2 red while column 3 remains
+black. The candidate report is
+`/Volumes/LexarSSD/Library/metal-rust-test-target/hardware-report-scissor-array-candidate-2026-12-17.json`.
+It records 35 passed, 3 skipped, and 1 partial scenario; 154 declarations
+exercised, 14 partial, and 5,058 not verified. Both MTL4 scissor declarations
+are marked exercised. This verifies a one-entry array at viewport index zero;
+multiple viewport-index selection and the legacy encoder scissor methods remain
+unverified.
