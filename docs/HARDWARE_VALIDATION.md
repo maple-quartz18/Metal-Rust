@@ -232,3 +232,13 @@ subcheck, 14 remain tied to the partial interpolation operation, and 5,103
 remain unverified. The full M6 run still records 32 passed, 3 skipped, and 1
 partial scenario. Its artifact is
 `/Volumes/LexarSSD/Library/metal-rust-test-target/hardware-report-input-contract-2026-12-17.json`.
+
+After PR #23 merged, the same suite was rerun from clean main at
+`c03a337295f645a3b192abdbb03081c98622db0f`. The post-merge artifact is
+`/Volumes/LexarSSD/Library/metal-rust-test-target/hardware-report-main-after-pr23-2026-12-17.json`.
+It confirms the input contract still passes with usage requirements
+`color/depth/motion/output = 0x1/0x1/0x1/0x4` and actual bound usages
+`0x7/0x7/0x7/0x7/0x7`; the dynamic result remains partial. The full run records
+32 passed, 3 skipped, and 1 partial scenario on Apple M6, with a clean working
+tree. On-screen window pixels and the Metal 4 presentation timestamp check
+passed.
