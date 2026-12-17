@@ -37,12 +37,11 @@ control for diagnosing that distinction. Neither program creates a GPU trace.
 The window smoke invokes `tools/metal4-window-smoke/CaptureWindow.swift` while
 the window is still open. It finds the system window ID by title and captures
 only that window, avoiding desktop-coordinate and Retina-scale assumptions.
-On the current Apple M6/macOS 27.2.1 session, window 2160 produced a 752x624
-image with 33,857 sampled pixels matching the Metal 4 clear color. All 117
-presented callbacks still report `presentedTime == 0`. A native
-AppKit/legacy Metal control also captured the expected color but reported zero
-for all 39 callbacks. The window image proves the rendered output is visible;
-the timestamp behavior remains failed and unresolved on this OS/session.
+An earlier Apple M6/macOS 27.2.1 diagnostic run recorded a 752x624 window image
+with 33,857 sampled pixels matching the Metal 4 clear color. In that run, all
+117 presented callbacks reported `presentedTime == 0`; a native AppKit/legacy
+Metal control also captured the expected color but reported zero for all 39
+callbacks. The current post-merge run is recorded below.
 
 Additional presentation diagnostics on the same host:
 
@@ -59,6 +58,9 @@ Additional presentation diagnostics on the same host:
   Metal-Rust window smokes left the result unchanged: expected pixels were
   visible and `presentedTime` was zero. The Rust smoke also verifies
   `Layer::with_device` and its pixel-format round trip on the main thread.
+
+The post-merge run on revision `538fe1d` captured drawable ID 1, one callback,
+zero `presentedTime`, and 33,857 matching window pixels.
 
 These results rule out continuous submission rate and the Rust FFI timestamp
 selector/type, presentation entry point, display synchronization flag, and
@@ -83,12 +85,42 @@ marks this scenario `skipped` with both capability results and native error
 details, rather than treating every Metal error as an environment skip. A
 destination that advertises support but fails to start is a test failure.
 
-MetalFX tests cover spatial and temporal scaling, interpolation and temporal
-denoising with numerical readback. The temporal test changes the input while
-retaining history; the denoiser test also compares output variance for a synthetic
-checkerboard against its input variance. These cases do not establish visual
-quality for arbitrary motion, exposure, jitter, noise or scene content. The
-interpolation test currently uses identical static frames.
+## M6 feature result record — 2026-12-17
+
+The post-merge run used Apple M6, macOS 27.2.1 (build 26B131), and
+`MTL_DEBUG_LAYER=1`, against revision `538fe1d41afeaae13389a67f9582f15e085ad10c`
+(PR #16). Its JSON artifact is
+`/Volumes/LexarSSD/Library/metal-rust-test-target/hardware-report-main-2026-12-17-pr16.json`.
+The report records **31 passed, 3 skipped, 2 partial** scenarios. The API
+ledger has 85 declarations exercised by a named scenario, 14 partial, and
+5,127 not verified; a declaration mapped to a scenario is evidence of that
+scenario only, not exhaustive API coverage.
+
+| Feature | Real-device evidence | Result |
+| --- | --- | --- |
+| Metal 4 rendering | Runtime compiler triangle readback; render clear readback; window capture found 33,857 sampled pixels matching the expected clear color. | Passed |
+| Metal 4 compute | Shader/pipeline dispatch smoke; argument-table texture output readback. | Passed |
+| Synchronization | Residency and event handoff; fence ordering between compute and blit encoders. | Passed |
+| Drawable acquisition and presentation | Main-thread legacy and Metal 4 drawable acquisition/present paths; offscreen GPU completion. | Passed for the exercised calls |
+| On-screen presentation timestamp | Expected rendered pixels appear in the visible window, but `presentedTime` is zero. Native Swift controls also report zero on this host. | Partial; host/runtime cause unresolved |
+| MetalFX spatial scaling | Legacy MetalFX and Metal 4 constant-image GPU output readbacks. | Passed for the exercised inputs |
+| MetalFX temporal scaling | Legacy MetalFX constant-image readback; Metal 4 changing-frame readback with retained history. | Passed for the exercised inputs |
+| MetalFX temporal denoising | Metal 4 checkerboard output readback and variance check. | Passed for the exercised input |
+| MetalFX frame interpolation | Static-frame readback succeeds. A moving-bar test with previous/current color, depth, and motion-vector textures returns readable nonblank output, but the expected midpoint is absent: 0/10 leading-edge pixels and 10/10 current-only trailing pixels. | Partial; dynamic interpolation not demonstrated |
+
+The three skips are explicit environment constraints, not successful feature
+tests: capture destinations are not supported by the installed capture runtime
+(`supportsDestination=false`, `MTLCaptureError` code 1); two direct
+`CAMetalLayer` tests run on libtest worker threads, while equivalent creation,
+property round trips, drawable acquisition, and presentation pass in the
+main-thread window process. The captured-window and native-reference results
+are recorded above so that skipped worker-thread cases are not mistaken for
+missing main-thread coverage.
+
+These MetalFX cases do not establish image quality for arbitrary motion,
+exposure, jitter, noise, or scene content. In particular, the dynamic
+interpolation result remains unresolved despite the basic static/readback path
+passing.
 
 Window handling requires a borrowed `raw_window_handle::WindowHandle`, held
 while attaching the layer. Raw handles have no lifetime guarantee and are not
