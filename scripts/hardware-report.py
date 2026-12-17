@@ -110,6 +110,7 @@ EXERCISED = {
     'metal4::RecordingRenderEncoder::set_render_pipeline_state': 'metal4_compiler_render_triangle_readback',
     'metal4::RecordingRenderEncoder::set_viewport': 'metal4_compiler_render_triangle_readback',
     'metal4::RecordingRenderEncoder::draw_primitives': 'metal4_compiler_render_triangle_readback',
+    'metal4::RecordingRenderEncoder::draw_indexed_primitives': 'metal4_compiler_render_triangle_readback',
     'metal::CommandBuffer::commit': 'main_thread_legacy_drawable_presentation',
     'metal::CommandBuffer::present_drawable': 'main_thread_legacy_drawable_presentation',
     'metal::Device::new_command_queue': 'main_thread_legacy_drawable_presentation',

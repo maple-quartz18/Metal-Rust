@@ -2562,7 +2562,7 @@ fn metal4fx_spatial_constant_image_readback() {
 
 #[test]
 fn metal4_compiler_render_triangle_readback() {
-    use metal_rust::metal::{ResidencyAllocation, ResidencySetDescriptor};
+    use metal_rust::metal::{IndexType, ResidencyAllocation, ResidencySetDescriptor};
     use metal_rust::metal4::{
         BufferImageLayout, CompilerDescriptor, LibraryDescriptor, LibraryFunctionDescriptor,
         RenderPassDescriptor, RenderPipelineBuildDescriptor, RenderPipelineDescriptor,
@@ -2573,7 +2573,7 @@ fn metal4_compiler_render_triangle_readback() {
         .new_mtl4_compiler(&CompilerDescriptor::new().unwrap())
         .expect("Metal 4 compiler");
     let library_desc = LibraryDescriptor::new().unwrap();
-    library_desc.set_source("#include <metal_stdlib>\nusing namespace metal; vertex float4 vertex_main(uint i [[vertex_id]]) { constexpr float2 p[] = { float2(-1,-1), float2(3,-1), float2(-1,3) }; return float4(p[i],0,1); } fragment float4 fragment_main() { return float4(0,1,0,1); }").unwrap();
+    library_desc.set_source("#include <metal_stdlib>\nusing namespace metal; vertex float4 vertex_main(uint i [[vertex_id]]) { constexpr float2 p[] = { float2(-1,-1), float2(3,-1), float2(-1,3) }; return float4(p[i],0,1); } fragment float4 fragment_main() { return float4(0,1,0,1); } fragment float4 fragment_indexed() { return float4(1,0,0,1); }").unwrap();
     let library = compiler
         .new_library(&library_desc)
         .expect("Metal 4 library compilation");
@@ -2583,6 +2583,9 @@ fn metal4_compiler_render_triangle_readback() {
     let fragment = LibraryFunctionDescriptor::new().unwrap();
     fragment.set_library(Some(&library)).unwrap();
     fragment.set_name("fragment_main").unwrap();
+    let indexed_fragment = LibraryFunctionDescriptor::new().unwrap();
+    indexed_fragment.set_library(Some(&library)).unwrap();
+    indexed_fragment.set_name("fragment_indexed").unwrap();
     let desc = RenderPipelineDescriptor::new().unwrap();
     desc.set_vertex_function_descriptor(Some(&vertex.as_function_descriptor()))
         .unwrap();
@@ -2599,6 +2602,11 @@ fn metal4_compiler_render_triangle_readback() {
     let pipeline = compiler
         .new_render_pipeline(RenderPipelineBuildDescriptor::Render(&desc), None, None)
         .expect("Metal 4 render pipeline");
+    desc.set_fragment_function_descriptor(Some(&indexed_fragment.as_function_descriptor()))
+        .unwrap();
+    let indexed_pipeline = compiler
+        .new_render_pipeline(RenderPipelineBuildDescriptor::Render(&desc), None, None)
+        .expect("Metal 4 indexed render pipeline");
     let texture = device
         .new_texture(
             &TextureDescriptor::new_2d(
@@ -2612,6 +2620,8 @@ fn metal4_compiler_render_triangle_readback() {
         )
         .unwrap();
     let buffer = device.new_buffer(64, ResourceOptions::SHARED).unwrap();
+    let indices = device.new_buffer(6, ResourceOptions::SHARED).unwrap();
+    indices.write(0, &[0, 0, 1, 0, 2, 0]).unwrap();
     let residency = device
         .new_residency_set(&ResidencySetDescriptor::new().unwrap())
         .unwrap();
@@ -2619,6 +2629,7 @@ fn metal4_compiler_render_triangle_readback() {
         .add_allocations(&[
             ResidencyAllocation::Texture(&texture),
             ResidencyAllocation::Buffer(&buffer),
+            ResidencyAllocation::Buffer(&indices),
         ])
         .unwrap();
     residency.commit().unwrap();
@@ -2635,10 +2646,21 @@ fn metal4_compiler_render_triangle_readback() {
         .unwrap();
     let enc = cmd.render_encoder(&pass, None).unwrap();
     enc.set_render_pipeline_state(&pipeline).unwrap();
-    enc.set_viewport(metal_rust::Viewport::new(0.0, 0.0, 4.0, 4.0, 0.0, 1.0))
+    enc.set_viewport(metal_rust::Viewport::new(0.0, 0.0, 2.0, 4.0, 0.0, 1.0))
         .unwrap();
     enc.draw_primitives(metal_rust::PrimitiveType::Triangle, 0, 3)
         .unwrap();
+    enc.set_render_pipeline_state(&indexed_pipeline).unwrap();
+    enc.set_viewport(metal_rust::Viewport::new(2.0, 0.0, 2.0, 4.0, 0.0, 1.0))
+        .unwrap();
+    enc.draw_indexed_primitives(
+        metal_rust::PrimitiveType::Triangle,
+        3,
+        IndexType::IndexTypeUInt16,
+        &indices,
+        0..6,
+    )
+    .unwrap();
     enc.end().unwrap();
     queue
         .submit(vec![cmd.end().unwrap()], None)
@@ -2674,8 +2696,21 @@ fn metal4_compiler_render_triangle_readback() {
         .unwrap()
         .wait()
         .unwrap();
-    for pixel in buffer.read(0, 64).unwrap().as_chunks::<4>().0 {
-        assert_eq!(*pixel, [0, 255, 0, 255]);
+    for (index, pixel) in buffer
+        .read(0, 64)
+        .unwrap()
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .enumerate()
+    {
+        let x = index % 4;
+        let expected = if x < 2 {
+            [0, 255, 0, 255]
+        } else {
+            [255, 0, 0, 255]
+        };
+        assert_eq!(*pixel, expected, "pixel at ({x}, {})", index / 4);
     }
 }
 
