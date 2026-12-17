@@ -312,9 +312,30 @@ half-alpha red triangle. All 16 readback pixels are approximately
 `(128, 0, 128, 255)`, proving source-alpha blending combined the source and
 destination colors. Metal API Validation was enabled for this M6 run.
 
-The hardware ledger marks 13 blend-related declarations exercised by the
-passing pixel test. The full report records 35 passed, 3 skipped with explicit
-reasons, 1 existing dynamic MetalFX interpolation partial, 152 declarations
-exercised, 14 partial, and 5,060 unverified. Window pixels and presented-time
-validation passed. The report artifact is
-`/Volumes/LexarSSD/Library/metal-rust-test-target/hardware-report-blending-pr29-2026-12-17.json`.
+After PR #29 merged, the full hardware report was rerun with Metal API
+Validation enabled from clean main revision
+`facbc700481930faf609d560cd0250d2df615092`. The hardware ledger marks 13
+blend-related declarations exercised by the passing pixel test. The full
+report records 35 passed, 3 skipped with explicit reasons, 1 existing dynamic
+MetalFX interpolation partial, 152 declarations exercised, 14 partial, and
+5,060 unverified. Window pixels and presented-time validation passed. The
+report artifact is
+`/Volumes/LexarSSD/Library/metal-rust-test-target/hardware-report-main-after-pr29-2026-12-17.json`.
+
+## Metal 4 scissor-test verification — 2026-12-17
+
+Extended the Metal 4 compiler/render/readback scenario with a scissor rectangle
+at `(2, 0)` sized `1x4` on a `4x4` attachment. The viewport covers the right
+half, while the scissor permits only its first column. Pixel readback confirms
+the left half remains green from the first draw, column 2 is red from the
+scissored draw, and column 3 stays at the black clear color. The test ran on
+Apple M6 with Metal API Validation enabled. The SDK declaration in
+`MTL4RenderCommandEncoder.h` says the rectangle must lie completely within the
+render attachment; this test uses an in-bounds rectangle.
+
+The candidate full hardware report is
+`/Volumes/LexarSSD/Library/metal-rust-test-target/hardware-report-scissor-candidate-2026-12-17.json`.
+It records 35 passed, 3 skipped, and 1 partial scenario; 153 declarations
+exercised, 14 partial, and 5,059 not verified. The main-thread window pixels
+and presented-time checks passed. The report's source revision is the parent
+commit, with hashes for the three candidate changes recorded in the JSON.

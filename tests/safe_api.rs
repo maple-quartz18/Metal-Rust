@@ -2653,6 +2653,13 @@ fn metal4_compiler_render_triangle_readback() {
     enc.set_render_pipeline_state(&indexed_pipeline).unwrap();
     enc.set_viewport(metal_rust::Viewport::new(2.0, 0.0, 2.0, 4.0, 0.0, 1.0))
         .unwrap();
+    enc.set_scissor_rect(metal_rust::metal::ScissorRect {
+        x: 2,
+        y: 0,
+        width: 1,
+        height: 4,
+    })
+    .unwrap();
     enc.draw_indexed_primitives(
         metal_rust::PrimitiveType::Triangle,
         3,
@@ -2707,8 +2714,10 @@ fn metal4_compiler_render_triangle_readback() {
         let x = index % 4;
         let expected = if x < 2 {
             [0, 255, 0, 255]
-        } else {
+        } else if x == 2 {
             [255, 0, 0, 255]
+        } else {
+            [0, 0, 0, 255]
         };
         assert_eq!(*pixel, expected, "pixel at ({x}, {})", index / 4);
     }
