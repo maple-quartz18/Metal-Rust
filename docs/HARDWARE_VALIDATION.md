@@ -439,3 +439,24 @@ passed. The arguments in this scenario are CPU-written before GPU submission;
 compute-produced indirect arguments and their synchronization remain
 unverified. Indexed indirect draw and indirect-command-buffer execution also
 remain unverified.
+
+## Metal 4 compute-to-indirect-render synchronization — 2026-12-17
+
+Extended the indirect draw scenario so a Metal 4 compute dispatch writes all
+four indirect arguments (`vertexCount = 3`, `instanceCount = 2`,
+`vertexStart = 0`, `baseInstance = 0`) into the resident argument buffer. The
+compute encoder updates an `MTLFence` after `Dispatch`; the following render
+encoder waits on that fence before `Vertex` work, then consumes the buffer via
+the indirect draw. Pixel readback still confirms the expected green/red
+instance output. This verifies compute-produced arguments and the same-queue
+compute-to-render dependency, not only an indirect draw with CPU-seeded data.
+Metal API Validation was enabled on Apple M6.
+
+The full candidate report is
+`/Volumes/LexarSSD/Library/metal-rust-test-target/hardware-report-compute-indirect-final-2026-12-17.json`.
+It records 35 passed, 3 skipped, and 1 partial; 158 declarations exercised,
+14 partial, and 5,054 not verified. Window pixels and presented-time checks
+passed. The API ledger maps the shared `MTL4CommandEncoder::waitForFence`
+wrapper through its compute-encoder facade name, while this scenario invokes
+that method on the render encoder. Cross-queue compute-to-render synchronization
+and indirect indexed draws remain unverified.

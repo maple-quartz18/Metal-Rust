@@ -2562,11 +2562,11 @@ fn metal4fx_spatial_constant_image_readback() {
 
 #[test]
 fn metal4_compiler_render_triangle_readback() {
-    use metal_rust::metal::{IndexType, ResidencyAllocation, ResidencySetDescriptor};
+    use metal_rust::metal::{IndexType, ResidencyAllocation, ResidencySetDescriptor, Stages};
     use metal_rust::metal4::{
-        BufferImageLayout, CompilerDescriptor, LibraryDescriptor, LibraryFunctionDescriptor,
-        RenderPassDescriptor, RenderPipelineBuildDescriptor, RenderPipelineDescriptor,
-        TextureRegionSelection,
+        ArgumentTableDescriptor, BufferImageLayout, CompilerDescriptor, ComputePipelineDescriptor,
+        LibraryDescriptor, LibraryFunctionDescriptor, RenderPassDescriptor,
+        RenderPipelineBuildDescriptor, RenderPipelineDescriptor, TextureRegionSelection,
     };
     let device = Device::system_default().expect("default Metal device");
     let compiler = device
@@ -2583,7 +2583,8 @@ fn metal4_compiler_render_triangle_readback() {
              vertex VertexOut vertex_view1(uint i [[vertex_id]]) { VertexOut o; o.position = float4(positions[i],0,1); o.viewport = 1; o.color = float4(1,0,0,1); return o; }\n\
              vertex VertexOut vertex_instanced(uint i [[vertex_id]], uint instance [[instance_id]]) { VertexOut o; o.position = float4(positions[i],0,1); o.viewport = instance; o.color = instance == 0 ? float4(0,1,0,1) : float4(1,0,0,1); return o; }\n\
              vertex VertexOut vertex_base_instance(uint i [[vertex_id]], uint instance [[instance_id]]) { uint view = instance - 4; VertexOut o; o.position = float4(positions[i],0,1); o.viewport = view; o.color = instance == 4 ? float4(0,1,0,1) : float4(1,0,0,1); return o; }\n\
-             fragment float4 fragment_main(VertexOut in [[stage_in]]) { return in.color; }",
+             fragment float4 fragment_main(VertexOut in [[stage_in]]) { return in.color; }\n\
+             kernel void generate_draw_arguments(device uint *args [[buffer(0)]]) { args[0] = 3; args[1] = 2; args[2] = 0; args[3] = 0; }",
         )
         .unwrap();
     let library = compiler
@@ -2637,6 +2638,18 @@ fn metal4_compiler_render_triangle_readback() {
     let base_instance_pipeline = compiler
         .new_render_pipeline(RenderPipelineBuildDescriptor::Render(&desc), None, None)
         .expect("Metal 4 base-instance render pipeline");
+    let argument_generator = LibraryFunctionDescriptor::new().unwrap();
+    argument_generator.set_library(Some(&library)).unwrap();
+    argument_generator
+        .set_name("generate_draw_arguments")
+        .unwrap();
+    let compute_desc = ComputePipelineDescriptor::new().unwrap();
+    compute_desc
+        .set_compute_function_descriptor(Some(&argument_generator.as_function_descriptor()))
+        .unwrap();
+    let compute_pipeline = compiler
+        .new_compute_pipeline(&compute_desc, None, None)
+        .expect("Metal 4 indirect-argument compute pipeline");
     let texture = device
         .new_texture(
             &TextureDescriptor::new_2d(
@@ -2653,11 +2666,6 @@ fn metal4_compiler_render_triangle_readback() {
     let indices = device.new_buffer(6, ResourceOptions::SHARED).unwrap();
     indices.write(0, &[0, 0, 1, 0, 2, 0]).unwrap();
     let indirect_arguments = device.new_buffer(16, ResourceOptions::SHARED).unwrap();
-    let indirect_bytes = [3_u32, 2, 0, 0]
-        .into_iter()
-        .flat_map(u32::to_ne_bytes)
-        .collect::<Vec<_>>();
-    indirect_arguments.write(0, &indirect_bytes).unwrap();
     let residency = device
         .new_residency_set(&ResidencySetDescriptor::new().unwrap())
         .unwrap();
@@ -2672,6 +2680,15 @@ fn metal4_compiler_render_triangle_readback() {
     residency.commit().unwrap();
     let queue = device.new_mtl4_command_queue().unwrap();
     queue.add_residency_set(&residency).unwrap();
+    let mut argument_table_desc = ArgumentTableDescriptor::new();
+    argument_table_desc.set_max_buffer_bind_count(1).unwrap();
+    let argument_table = device
+        .new_mtl4_argument_table(&argument_table_desc)
+        .unwrap();
+    argument_table
+        .set_buffer(&indirect_arguments, 0, 0)
+        .unwrap();
+    let fence = device.new_fence().unwrap();
     let pass = RenderPassDescriptor::new().unwrap();
     pass.set_color_attachment(0, &texture, ClearColor::new(0.0, 0.0, 0.0, 1.0))
         .unwrap();
@@ -2681,7 +2698,25 @@ fn metal4_compiler_render_triangle_readback() {
         .unwrap()
         .begin(&alloc, None)
         .unwrap();
+    let compute_enc = cmd.compute_encoder().unwrap();
+    compute_enc
+        .set_compute_pipeline_state(&compute_pipeline)
+        .unwrap();
+    compute_enc
+        .set_argument_table(Some(&argument_table))
+        .unwrap();
+    compute_enc
+        .dispatch_threads(
+            metal_rust::metal::Size::new(1, 1, 1),
+            metal_rust::metal::Size::new(1, 1, 1),
+        )
+        .unwrap();
+    compute_enc
+        .update_fence(&fence, Stages::StageDispatch)
+        .unwrap();
+    compute_enc.end().unwrap();
     let enc = cmd.render_encoder(&pass, None).unwrap();
+    enc.wait_for_fence(&fence, Stages::StageVertex).unwrap();
     enc.set_render_pipeline_state(&pipeline).unwrap();
     enc.set_viewports(&[
         metal_rust::Viewport::new(0.0, 0.0, 2.0, 4.0, 0.0, 1.0),
