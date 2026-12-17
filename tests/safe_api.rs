@@ -2584,7 +2584,8 @@ fn metal4_compiler_render_triangle_readback() {
              vertex VertexOut vertex_instanced(uint i [[vertex_id]], uint instance [[instance_id]]) { VertexOut o; o.position = float4(positions[i],0,1); o.viewport = instance; o.color = instance == 0 ? float4(0,1,0,1) : float4(1,0,0,1); return o; }\n\
              vertex VertexOut vertex_base_instance(uint i [[vertex_id]], uint instance [[instance_id]]) { uint view = instance - 4; VertexOut o; o.position = float4(positions[i],0,1); o.viewport = view; o.color = instance == 4 ? float4(0,1,0,1) : float4(1,0,0,1); return o; }\n\
              fragment float4 fragment_main(VertexOut in [[stage_in]]) { return in.color; }\n\
-             kernel void generate_draw_arguments(device uint *args [[buffer(0)]]) { args[0] = 3; args[1] = 2; args[2] = 0; args[3] = 0; }",
+             kernel void generate_draw_arguments(device uint *args [[buffer(0)]]) { args[0] = 3; args[1] = 2; args[2] = 0; args[3] = 0; }\n\
+             kernel void generate_indexed_draw_arguments(device uint *args [[buffer(0)]]) { args[0] = 3; args[1] = 2; args[2] = 0; args[3] = 0; args[4] = 0; }",
         )
         .unwrap();
     let library = compiler
@@ -2650,6 +2651,19 @@ fn metal4_compiler_render_triangle_readback() {
     let compute_pipeline = compiler
         .new_compute_pipeline(&compute_desc, None, None)
         .expect("Metal 4 indirect-argument compute pipeline");
+    let indexed_argument_generator = LibraryFunctionDescriptor::new().unwrap();
+    indexed_argument_generator
+        .set_library(Some(&library))
+        .unwrap();
+    indexed_argument_generator
+        .set_name("generate_indexed_draw_arguments")
+        .unwrap();
+    compute_desc
+        .set_compute_function_descriptor(Some(&indexed_argument_generator.as_function_descriptor()))
+        .unwrap();
+    let indexed_compute_pipeline = compiler
+        .new_compute_pipeline(&compute_desc, None, None)
+        .expect("Metal 4 indexed indirect-argument compute pipeline");
     let texture = device
         .new_texture(
             &TextureDescriptor::new_2d(
@@ -2666,6 +2680,7 @@ fn metal4_compiler_render_triangle_readback() {
     let indices = device.new_buffer(6, ResourceOptions::SHARED).unwrap();
     indices.write(0, &[0, 0, 1, 0, 2, 0]).unwrap();
     let indirect_arguments = device.new_buffer(16, ResourceOptions::SHARED).unwrap();
+    let indexed_indirect_arguments = device.new_buffer(20, ResourceOptions::SHARED).unwrap();
     let residency = device
         .new_residency_set(&ResidencySetDescriptor::new().unwrap())
         .unwrap();
@@ -2675,6 +2690,7 @@ fn metal4_compiler_render_triangle_readback() {
             ResidencyAllocation::Buffer(&buffer),
             ResidencyAllocation::Buffer(&indices),
             ResidencyAllocation::Buffer(&indirect_arguments),
+            ResidencyAllocation::Buffer(&indexed_indirect_arguments),
         ])
         .unwrap();
     residency.commit().unwrap();
@@ -2687,6 +2703,12 @@ fn metal4_compiler_render_triangle_readback() {
         .unwrap();
     argument_table
         .set_buffer(&indirect_arguments, 0, 0)
+        .unwrap();
+    let indexed_argument_table = device
+        .new_mtl4_argument_table(&argument_table_desc)
+        .unwrap();
+    indexed_argument_table
+        .set_buffer(&indexed_indirect_arguments, 0, 0)
         .unwrap();
     let fence = device.new_fence().unwrap();
     let pass = RenderPassDescriptor::new().unwrap();
@@ -2704,6 +2726,18 @@ fn metal4_compiler_render_triangle_readback() {
         .unwrap();
     compute_enc
         .set_argument_table(Some(&argument_table))
+        .unwrap();
+    compute_enc
+        .dispatch_threads(
+            metal_rust::metal::Size::new(1, 1, 1),
+            metal_rust::metal::Size::new(1, 1, 1),
+        )
+        .unwrap();
+    compute_enc
+        .set_compute_pipeline_state(&indexed_compute_pipeline)
+        .unwrap();
+    compute_enc
+        .set_argument_table(Some(&indexed_argument_table))
         .unwrap();
     compute_enc
         .dispatch_threads(
@@ -2768,6 +2802,15 @@ fn metal4_compiler_render_triangle_readback() {
     .unwrap();
     enc.draw_primitives_indirect(metal_rust::PrimitiveType::Triangle, &indirect_arguments, 0)
         .unwrap();
+    enc.draw_indexed_primitives_indirect(
+        metal_rust::PrimitiveType::Triangle,
+        IndexType::IndexTypeUInt16,
+        &indices,
+        0..6,
+        &indexed_indirect_arguments,
+        0,
+    )
+    .unwrap();
     enc.end().unwrap();
     queue
         .submit(vec![cmd.end().unwrap()], None)

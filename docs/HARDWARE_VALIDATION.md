@@ -460,3 +460,22 @@ passed. The API ledger maps the shared `MTL4CommandEncoder::waitForFence`
 wrapper through its compute-encoder facade name, while this scenario invokes
 that method on the render encoder. Cross-queue compute-to-render synchronization
 and indirect indexed draws remain unverified.
+
+## Metal 4 compute-produced indexed indirect draw — 2026-12-17
+
+Extended the same compute-to-render scenario with a second compute dispatch
+that writes the 20-byte indexed indirect argument block:
+`indexCount = 3`, `instanceCount = 2`, `indexStart = 0`, `baseVertex = 0`,
+and `baseInstance = 0`. The render encoder waits for the compute fence before
+issuing `draw_indexed_primitives_indirect` against the checked UInt16 index
+range. GPU readback confirms the expected instance colors. This verifies
+compute-produced indexed arguments, index-buffer and argument-buffer
+residency/ranges, same-queue synchronization, and final pixels on Apple M6
+with Metal API Validation enabled.
+
+The full candidate report is
+`/Volumes/LexarSSD/Library/metal-rust-test-target/hardware-report-indexed-indirect-candidate-2026-12-17.json`.
+It records 35 passed, 3 skipped, and 1 partial; 159 declarations exercised,
+14 partial, and 5,053 not verified. Window pixels and presented-time checks
+passed. The legacy indexed indirect path, indexed indirect base-instance
+variants, and cross-queue producer/consumer path remain unverified.

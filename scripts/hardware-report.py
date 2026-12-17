@@ -115,6 +115,7 @@ EXERCISED = {
     'metal4::RecordingRenderEncoder::draw_indexed_primitives': 'metal4_compiler_render_triangle_readback',
     'metal4::RecordingRenderEncoder::draw_indexed_primitives_instanced': 'metal4_compiler_render_triangle_readback',
     'metal4::RecordingRenderEncoder::draw_primitives_indirect': 'metal4_compiler_render_triangle_readback',
+    'metal4::RecordingRenderEncoder::draw_indexed_primitives_indirect': 'metal4_compiler_render_triangle_readback',
     'metal4::RecordingRenderEncoder::wait_for_fence': 'metal4_compiler_render_triangle_readback',
     'metal4::RecordingRenderEncoder::draw_primitives_instanced': 'metal4_compiler_render_triangle_readback',
     'metal4::RecordingRenderEncoder::draw_primitives_instanced_base_instance': 'metal4_compiler_render_triangle_readback',
