@@ -498,3 +498,17 @@ It records 35 passed, 3 skipped, and 1 partial; 159 declarations exercised,
 14 partial, and 5,053 not verified. Window pixels and presented-time checks
 passed. The legacy indexed indirect path, indexed indirect base-instance
 variants, and cross-queue producer/consumer path remain unverified.
+
+## Clean-main rerun after PR #39 — 2026-12-17
+
+The suite was rerun from clean main at revision
+`15bd7845af9d0948551f8d81761c86309789c72b` with Metal API Validation and the
+main-thread window smoke enabled. The report is
+`/Volumes/LexarSSD/Library/metal-rust-test-target/hardware-report-main-after-pr39-2026-12-17.json`.
+It records 35 passed, 3 explicitly skipped, and 1 partial scenario; 159
+declarations exercised, 14 partial, and 5,053 not verified. The interpolation
+diagnostic is unchanged. The Metal 4 window path passed with captured pixels
+visible and a nonzero presented timestamp. The three skips remain the
+unsupported capture destinations and two CAMetalLayer tests constrained to
+libtest worker threads; equivalent layer and drawable paths passed in the
+main-thread window process.
