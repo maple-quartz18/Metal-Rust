@@ -2582,6 +2582,7 @@ fn metal4_compiler_render_triangle_readback() {
              vertex VertexOut vertex_view0(uint i [[vertex_id]]) { VertexOut o; o.position = float4(positions[i],0,1); o.viewport = 0; o.color = float4(0,1,0,1); return o; }\n\
              vertex VertexOut vertex_view1(uint i [[vertex_id]]) { VertexOut o; o.position = float4(positions[i],0,1); o.viewport = 1; o.color = float4(1,0,0,1); return o; }\n\
              vertex VertexOut vertex_instanced(uint i [[vertex_id]], uint instance [[instance_id]]) { VertexOut o; o.position = float4(positions[i],0,1); o.viewport = instance; o.color = instance == 0 ? float4(0,1,0,1) : float4(1,0,0,1); return o; }\n\
+             vertex VertexOut vertex_base_instance(uint i [[vertex_id]], uint instance [[instance_id]]) { uint view = instance - 4; VertexOut o; o.position = float4(positions[i],0,1); o.viewport = view; o.color = instance == 4 ? float4(0,1,0,1) : float4(1,0,0,1); return o; }\n\
              fragment float4 fragment_main(VertexOut in [[stage_in]]) { return in.color; }",
         )
         .unwrap();
@@ -2597,6 +2598,11 @@ fn metal4_compiler_render_triangle_readback() {
     let instanced_vertex = LibraryFunctionDescriptor::new().unwrap();
     instanced_vertex.set_library(Some(&library)).unwrap();
     instanced_vertex.set_name("vertex_instanced").unwrap();
+    let base_instance_vertex = LibraryFunctionDescriptor::new().unwrap();
+    base_instance_vertex.set_library(Some(&library)).unwrap();
+    base_instance_vertex
+        .set_name("vertex_base_instance")
+        .unwrap();
     let fragment = LibraryFunctionDescriptor::new().unwrap();
     fragment.set_library(Some(&library)).unwrap();
     fragment.set_name("fragment_main").unwrap();
@@ -2626,6 +2632,11 @@ fn metal4_compiler_render_triangle_readback() {
     let instanced_pipeline = compiler
         .new_render_pipeline(RenderPipelineBuildDescriptor::Render(&desc), None, None)
         .expect("Metal 4 instanced render pipeline");
+    desc.set_vertex_function_descriptor(Some(&base_instance_vertex.as_function_descriptor()))
+        .unwrap();
+    let base_instance_pipeline = compiler
+        .new_render_pipeline(RenderPipelineBuildDescriptor::Render(&desc), None, None)
+        .expect("Metal 4 base-instance render pipeline");
     let texture = device
         .new_texture(
             &TextureDescriptor::new_2d(
@@ -2698,6 +2709,10 @@ fn metal4_compiler_render_triangle_readback() {
     .unwrap();
     enc.set_render_pipeline_state(&instanced_pipeline).unwrap();
     enc.draw_primitives_instanced(metal_rust::PrimitiveType::Triangle, 0, 3, 2)
+        .unwrap();
+    enc.set_render_pipeline_state(&base_instance_pipeline)
+        .unwrap();
+    enc.draw_primitives_instanced_base_instance(metal_rust::PrimitiveType::Triangle, 0, 3, 2, 4)
         .unwrap();
     enc.end().unwrap();
     queue

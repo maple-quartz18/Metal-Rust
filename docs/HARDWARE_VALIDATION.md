@@ -386,3 +386,20 @@ It records 35 passed, 3 skipped, and 1 partial; 154 declarations exercised,
 14 partial, and 5,058 not verified. Window pixels and presented-time checks
 passed. The base-instance overload, indexed instancing, and legacy instanced
 draw remain unverified.
+
+## Metal 4 primitive draw with base instance — 2026-12-17
+
+Added a second instanced draw using `baseInstance = 4` and
+`instanceCount = 2`. Its vertex shader receives instance IDs 4 and 5, maps them
+to viewport indices 0 and 1, and emits green and red respectively. Readback
+confirms the expected left/right columns. This validates the base-instance
+selector's instance-ID offset on Apple M6 with Metal API Validation enabled.
+The SDK header specifies the inclusive start and end relationship as
+`baseInstance` through `baseInstance + instanceCount - 1`.
+
+The full candidate report is
+`/Volumes/LexarSSD/Library/metal-rust-test-target/hardware-report-base-instance-candidate-2026-12-17.json`.
+It records 35 passed, 3 skipped, and 1 partial; 155 declarations exercised,
+14 partial, and 5,057 not verified. Window pixels and presented-time checks
+passed. Indexed base-instance drawing and indirect argument base-instance
+fields remain unverified.
