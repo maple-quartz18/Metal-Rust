@@ -185,3 +185,32 @@ hardware report, including the binding assertions and the main-thread window
 check, is
 `/Volumes/LexarSSD/Library/metal-rust-test-target/hardware-report-interpolator-bindings-2026-12-17.json`.
 It records 32 passed, 3 skipped with explicit reasons, and 1 partial.
+
+## Current clean-main rerun — 2026-12-17
+
+After PR #21 merged, the full hardware suite was rerun from clean revision
+`49fff4a1967df27444875be72f99c7d5a50cba4d` on Apple M6 / macOS 27.2.1
+(build 26B131), with `MTL_DEBUG_LAYER=1` and the main-thread window smoke
+enabled. The working tree was clean. The JSON artifact is
+`/Volumes/LexarSSD/Library/metal-rust-test-target/hardware-report-main-current-2026-12-17.json`.
+It records **32 passed, 3 skipped, 1 partial** across 36 scenarios; 85 API
+declarations were exercised by a named passing scenario, 14 map to the
+partial interpolation scenario, and 5,127 remain unverified.
+
+The window run again passed the legacy drawable path, Metal 4 drawable
+presentation, visible-window pixel check (136,332 sampled pixels), and a
+nonzero Metal 4 `presentedTime` callback. The native Metal 4 control reported
+36 nonzero timestamps among 37 callbacks. The three skips are still explicit:
+capture destinations report `supportsDestination=false`, while two direct
+layer tests are constrained to libtest worker threads and their corresponding
+main-thread paths pass in the window smoke.
+
+The sole partial remains dynamic frame interpolation. The GPU output is
+readable, but the moving-bar midpoint is not detected (`leading=0/10`,
+`trailing=10/10`). A follow-up diagnostic gave every motion-texture pixel the
+same coherent -10 input-pixel horizontal vector; this still produced the same
+current-only output and was reverted. A native Metal 3 control using the same
+synthetic motion case also produced the current frame only. These controls
+make a Rust binding-only explanation less likely, but do not establish a
+MetalFX runtime defect or demonstrate working dynamic interpolation. This
+feature remains unverified beyond static-frame output and input/binding checks.
