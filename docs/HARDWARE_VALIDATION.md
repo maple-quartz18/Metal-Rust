@@ -242,3 +242,21 @@ It confirms the input contract still passes with usage requirements
 32 passed, 3 skipped, and 1 partial scenario on Apple M6, with a clean working
 tree. On-screen window pixels and the Metal 4 presentation timestamp check
 passed.
+
+## Metal 4 indexed render verification — 2026-12-17
+
+The MTL4 triangle readback now encodes both non-indexed and UInt16 indexed
+draws into separate halves of a 4x4 target. The first half must read back
+green from the non-indexed draw; the second must read back red from the
+indexed draw. Every pixel matched on the M6 device, so an absent indexed draw
+would fail independently of the non-indexed result. The report ledger now
+marks `metal4::RecordingRenderEncoder::draw_indexed_primitives` as exercised.
+
+After PR #25 merged, the full hardware report was rerun from clean main at
+`52214fa80f5331c9ad48051d8c3cc7aa3a9d5be4`. Its artifact is
+`/Volumes/LexarSSD/Library/metal-rust-test-target/hardware-report-main-after-pr25-2026-12-17.json`.
+The run records 32 passed, 3 skipped, and 1 partial scenario; 110 declarations
+were exercised in a passing scenario, 14 remain associated with the partial
+dynamic interpolation path, and 5,102 remain unverified. Window pixel
+visibility and the Metal 4 presented-time check passed. Dynamic frame
+interpolation remains partial (`leading=0/10`, `trailing=10/10`).
