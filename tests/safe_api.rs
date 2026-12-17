@@ -2910,6 +2910,242 @@ fn metal4_depth_test_keeps_nearest_fragment() {
 }
 
 #[test]
+fn metal4_stencil_test_uses_attachment_and_reference_value() {
+    use metal_rust::metal::{
+        CompareFunction, DepthStencilDescriptor, LoadAction, RenderPassStencilAttachmentDescriptor,
+        ResidencyAllocation, ResidencySetDescriptor, StencilDescriptor, StencilOperation,
+        StoreAction,
+    };
+    use metal_rust::metal4::{
+        BufferImageLayout, CompilerDescriptor, LibraryDescriptor, LibraryFunctionDescriptor,
+        RenderPassDescriptor, RenderPipelineBuildDescriptor, RenderPipelineDescriptor,
+        TextureRegionSelection,
+    };
+
+    let device = Device::system_default().expect("default Metal device");
+    let compiler = device
+        .new_mtl4_compiler(&CompilerDescriptor::new().unwrap())
+        .expect("Metal 4 compiler");
+    let library_desc = LibraryDescriptor::new().unwrap();
+    library_desc
+        .set_source(
+            "#include <metal_stdlib>\n\
+             using namespace metal;\n\
+             constant float2 positions[] = { float2(-1,-1), float2(3,-1), float2(-1,3) };\n\
+             vertex float4 vertex_main(uint i [[vertex_id]]) { return float4(positions[i], 0, 1); }\n\
+             fragment float4 fragment_red() { return float4(1,0,0,1); }\n\
+             fragment float4 fragment_green() { return float4(0,1,0,1); }\n\
+             fragment float4 fragment_blue() { return float4(0,0,1,1); }",
+        )
+        .unwrap();
+    let library = compiler
+        .new_library(&library_desc)
+        .expect("Metal 4 stencil-test shader compilation");
+
+    let pipeline_desc = RenderPipelineDescriptor::new().unwrap();
+    pipeline_desc
+        .color_attachments()
+        .unwrap()
+        .unwrap()
+        .attachment(0)
+        .unwrap()
+        .unwrap()
+        .set_pixel_format(PixelFormat::RGBA8_UNORM)
+        .unwrap();
+    let make_function = |name: &str| {
+        let function = LibraryFunctionDescriptor::new().unwrap();
+        function.set_library(Some(&library)).unwrap();
+        function.set_name(name).unwrap();
+        function
+    };
+    let make_pipeline = |fragment_name: &str| {
+        let vertex = make_function("vertex_main");
+        let fragment = make_function(fragment_name);
+        pipeline_desc
+            .set_vertex_function_descriptor(Some(&vertex.as_function_descriptor()))
+            .unwrap();
+        pipeline_desc
+            .set_fragment_function_descriptor(Some(&fragment.as_function_descriptor()))
+            .unwrap();
+        compiler
+            .new_render_pipeline(
+                RenderPipelineBuildDescriptor::Render(&pipeline_desc),
+                None,
+                None,
+            )
+            .unwrap()
+    };
+    let seed_pipeline = make_pipeline("fragment_red");
+    let passing_pipeline = make_pipeline("fragment_green");
+    let rejected_pipeline = make_pipeline("fragment_blue");
+
+    let make_stencil_state = |compare, pass_operation, write_mask| {
+        let configure_face = || {
+            let face = StencilDescriptor::new().unwrap();
+            face.set_stencil_compare_function(compare).unwrap();
+            face.set_stencil_failure_operation(StencilOperation::StencilOperationKeep)
+                .unwrap();
+            face.set_depth_failure_operation(StencilOperation::StencilOperationKeep)
+                .unwrap();
+            face.set_depth_stencil_pass_operation(pass_operation)
+                .unwrap();
+            face.set_read_mask(0xFF).unwrap();
+            face.set_write_mask(write_mask).unwrap();
+            face
+        };
+        let front = configure_face();
+        let back = configure_face();
+        let descriptor = DepthStencilDescriptor::new().unwrap();
+        descriptor.set_front_face_stencil(Some(&front)).unwrap();
+        descriptor.set_back_face_stencil(Some(&back)).unwrap();
+        device.new_depth_stencil_state(&descriptor).unwrap()
+    };
+    let write_state = make_stencil_state(
+        CompareFunction::CompareFunctionAlways,
+        StencilOperation::StencilOperationReplace,
+        0xFF,
+    );
+    let equal_state = make_stencil_state(
+        CompareFunction::CompareFunctionEqual,
+        StencilOperation::StencilOperationKeep,
+        0,
+    );
+
+    let color = device
+        .new_texture(
+            &TextureDescriptor::new_2d(
+                PixelFormat::RGBA8_UNORM,
+                4,
+                4,
+                ResourceOptions::SHARED,
+                TextureUsage::RENDER_TARGET,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    let stencil = device
+        .new_texture(
+            &TextureDescriptor::new_2d(
+                PixelFormat::STENCIL8,
+                4,
+                4,
+                ResourceOptions::PRIVATE,
+                TextureUsage::RENDER_TARGET,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    let readback = device.new_buffer(64, ResourceOptions::SHARED).unwrap();
+    let residency = device
+        .new_residency_set(&ResidencySetDescriptor::new().unwrap())
+        .unwrap();
+    residency
+        .add_allocations(&[
+            ResidencyAllocation::Texture(&color),
+            ResidencyAllocation::Texture(&stencil),
+            ResidencyAllocation::Buffer(&readback),
+        ])
+        .unwrap();
+    residency.commit().unwrap();
+    let queue = device.new_mtl4_command_queue().unwrap();
+    queue.add_residency_set(&residency).unwrap();
+
+    let stencil_attachment = RenderPassStencilAttachmentDescriptor::new().unwrap();
+    stencil_attachment.set_texture(Some(&stencil)).unwrap();
+    stencil_attachment.set_clear_stencil(0).unwrap();
+    stencil_attachment
+        .set_load_action(LoadAction::LoadActionClear)
+        .unwrap();
+    stencil_attachment
+        .set_store_action(StoreAction::StoreActionDontCare)
+        .unwrap();
+    let pass = RenderPassDescriptor::new().unwrap();
+    pass.set_color_attachment(0, &color, ClearColor::new(0.0, 0.0, 0.0, 1.0))
+        .unwrap();
+    pass.set_stencil_attachment(Some(&stencil_attachment))
+        .unwrap();
+
+    let allocator = device.new_mtl4_command_allocator().unwrap();
+    let mut command_buffer = device
+        .new_mtl4_command_buffer()
+        .unwrap()
+        .begin(&allocator, None)
+        .unwrap();
+    let encoder = command_buffer.render_encoder(&pass, None).unwrap();
+    encoder.set_stencil_reference_value(1).unwrap();
+    encoder.set_depth_stencil_state(Some(&write_state)).unwrap();
+    encoder.set_render_pipeline_state(&seed_pipeline).unwrap();
+    encoder
+        .draw_primitives(metal_rust::PrimitiveType::Triangle, 0, 3)
+        .unwrap();
+
+    encoder.set_depth_stencil_state(Some(&equal_state)).unwrap();
+    encoder.set_stencil_reference_value(1).unwrap();
+    encoder
+        .set_render_pipeline_state(&passing_pipeline)
+        .unwrap();
+    encoder
+        .draw_primitives(metal_rust::PrimitiveType::Triangle, 0, 3)
+        .unwrap();
+
+    encoder.set_stencil_reference_value(2).unwrap();
+    encoder
+        .set_render_pipeline_state(&rejected_pipeline)
+        .unwrap();
+    encoder
+        .draw_primitives(metal_rust::PrimitiveType::Triangle, 0, 3)
+        .unwrap();
+    encoder.end().unwrap();
+    queue
+        .submit(vec![command_buffer.end().unwrap()], None)
+        .unwrap()
+        .wait()
+        .unwrap();
+
+    let allocator = device.new_mtl4_command_allocator().unwrap();
+    let mut command_buffer = device
+        .new_mtl4_command_buffer()
+        .unwrap()
+        .begin(&allocator, None)
+        .unwrap();
+    let encoder = command_buffer.compute_encoder().unwrap();
+    encoder
+        .copy_texture_to_buffer(
+            &color,
+            TextureRegionSelection {
+                slice: 0,
+                level: 0,
+                region: Region::new_2d(0, 0, 4, 4),
+            },
+            &readback,
+            BufferImageLayout {
+                offset: 0,
+                bytes_per_row: 16,
+                bytes_per_image: 64,
+            },
+            None,
+        )
+        .unwrap();
+    encoder.end().unwrap();
+    queue
+        .submit(vec![command_buffer.end().unwrap()], None)
+        .unwrap()
+        .wait()
+        .unwrap();
+
+    for (index, pixel) in readback
+        .read(0, 64)
+        .unwrap()
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .enumerate()
+    {
+        assert_eq!(*pixel, [0, 255, 0, 255], "pixel {}", index);
+    }
+}
+
+#[test]
 fn metal4_compute_texture_argument_table_readback() {
     use metal_rust::metal::{ResidencyAllocation, ResidencySetDescriptor};
     use metal_rust::metal4::{

@@ -276,10 +276,28 @@ The installed macOS 27.3 SDK's `MTL4RenderPipelineDescriptor` has no
 depth attachment and state directly. The legacy `MTLRenderPipelineDescriptor`
 property is not used to infer or emulate an MTL4 API.
 
-With Metal API Validation enabled, the full hardware report passed 33
+After PR #27 merged, the full hardware report was rerun with Metal API
+Validation enabled from clean main revision
+`95ba4e7f5bc9b852415ee0acd00df95291f39c79`. It passed 33
 scenarios, skipped 3 with explicit runtime/thread reasons, and marked dynamic
 frame interpolation partial. The API ledger reports 123 declarations
 exercised, 14 associated with the partial interpolation path, and 5,089 not
 verified. Window pixels and the presented-time check passed. The report
 artifact is
-`/Volumes/LexarSSD/Library/metal-rust-test-target/hardware-report-depth-pr27-2026-12-17.json`.
+`/Volumes/LexarSSD/Library/metal-rust-test-target/hardware-report-main-after-pr27-2026-12-17.json`.
+
+## Metal 4 stencil-test verification — 2026-12-17
+
+Added the safe `PixelFormat::STENCIL8` constant, then tested a private stencil
+attachment in an MTL4 render pass. A first draw writes reference value 1 using
+the Replace operation. An Equal state then admits the matching green draw;
+changing the encoder reference to 2 rejects the later blue draw. All pixels
+read back green on Apple M6, covering stencil clear, attachment binding,
+front/back descriptor setup, reference updates, comparison, and write masks.
+
+The full M6 report with Metal API Validation records 34 passed, 3 skipped with
+explicit reasons, and the existing dynamic MetalFX interpolation partial.
+The ledger reports 139 declarations exercised, 14 associated with the partial
+interpolation path, and 5,073 unverified. Window pixels and presented-time
+validation passed. The report artifact is
+`/Volumes/LexarSSD/Library/metal-rust-test-target/hardware-report-stencil-pr28-2026-12-17.json`.
