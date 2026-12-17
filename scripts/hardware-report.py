@@ -112,6 +112,7 @@ EXERCISED = {
     'metal4::RecordingRenderEncoder::set_viewports': 'metal4_compiler_render_triangle_readback',
     'metal4::RecordingRenderEncoder::draw_primitives': 'metal4_compiler_render_triangle_readback',
     'metal4::RecordingRenderEncoder::draw_indexed_primitives': 'metal4_compiler_render_triangle_readback',
+    'metal4::RecordingRenderEncoder::draw_indexed_primitives_instanced': 'metal4_compiler_render_triangle_readback',
     'metal4::RecordingRenderEncoder::draw_primitives_instanced': 'metal4_compiler_render_triangle_readback',
     'metal4::RecordingRenderEncoder::draw_primitives_instanced_base_instance': 'metal4_compiler_render_triangle_readback',
     'metal4::RenderPassDescriptor::set_depth_attachment': 'metal4_depth_test_keeps_nearest_fragment',

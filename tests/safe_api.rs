@@ -2714,6 +2714,16 @@ fn metal4_compiler_render_triangle_readback() {
         .unwrap();
     enc.draw_primitives_instanced_base_instance(metal_rust::PrimitiveType::Triangle, 0, 3, 2, 4)
         .unwrap();
+    enc.set_render_pipeline_state(&instanced_pipeline).unwrap();
+    enc.draw_indexed_primitives_instanced(
+        metal_rust::PrimitiveType::Triangle,
+        3,
+        IndexType::IndexTypeUInt16,
+        &indices,
+        0..6,
+        2,
+    )
+    .unwrap();
     enc.end().unwrap();
     queue
         .submit(vec![cmd.end().unwrap()], None)

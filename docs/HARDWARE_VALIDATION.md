@@ -403,3 +403,18 @@ It records 35 passed, 3 skipped, and 1 partial; 155 declarations exercised,
 14 partial, and 5,057 not verified. Window pixels and presented-time checks
 passed. Indexed base-instance drawing and indirect argument base-instance
 fields remain unverified.
+
+## Metal 4 indexed instanced primitive draw — 2026-12-17
+
+Added a two-instance indexed draw using the existing checked `UInt16` index
+buffer and byte range. The vertex shader consumes instance IDs 0 and 1 to select
+the paired viewport/scissor entries and green/red output. Pixel readback
+matches the non-indexed instancing result, covering the indexed instanced
+selector, index-buffer range, instance count, and raster output on Apple M6 with
+Metal API Validation enabled.
+
+The full candidate report is
+`/Volumes/LexarSSD/Library/metal-rust-test-target/hardware-report-indexed-instancing-candidate-2026-12-17.json`.
+It records 35 passed, 3 skipped, and 1 partial; 156 declarations exercised,
+14 partial, and 5,056 not verified. Window pixels and presented-time checks
+passed. Indexed base-instance and indirect indexed draws remain unverified.
