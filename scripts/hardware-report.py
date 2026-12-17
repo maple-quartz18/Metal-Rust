@@ -11,6 +11,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 PROCESS_TIMEOUT_SECONDS = 60
+GENERATED_HARDWARE_REPORT_PATHS = ('tools/metal4-window-smoke/target/',)
 
 # Only declarations explicitly exercised by these scenarios are marked. A
 # passing scenario does not prove every input or all devices for that API.
@@ -357,16 +358,23 @@ def main():
                     )
     def system(*cmd):
         return run(*cmd).stdout.strip()
+    working_tree = system('git', 'status', '--short')
+    working_tree = '\n'.join(
+        line for line in working_tree.splitlines()
+        if not any(line[3:].startswith(path) for path in GENERATED_HARDWARE_REPORT_PATHS)
+    )
     report = {'timestamp_utc': datetime.datetime.now(datetime.timezone.utc).isoformat(),
               'revision': system('git', 'rev-parse', 'HEAD'),
-              'working_tree': system('git', 'status', '--short'),
+              'working_tree': working_tree,
               'os': system('sw_vers'), 'hardware': system('sysctl', '-n', 'machdep.cpu.brand_string'),
               'metal_validation': os.environ.get('MTL_DEBUG_LAYER', 'unset'),
               'process_timeout_seconds': PROCESS_TIMEOUT_SECONDS, 'results': results}
     changed = run('git', 'ls-files', '-m', '-o', '--exclude-standard', '-z').stdout.split('\0')
     report['changed_files_sha256'] = {
         name: hashlib.sha256((ROOT / name).read_bytes()).hexdigest()
-        for name in changed if name and (ROOT / name).is_file()
+        for name in changed
+        if name and not name.startswith(GENERATED_HARDWARE_REPORT_PATHS)
+        and (ROOT / name).is_file()
     }
     by_name = {result['test']: result for result in results}
     mappings = json.loads((ROOT / 'api/coverage.json').read_text())['mappings']
