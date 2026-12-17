@@ -1427,6 +1427,195 @@ fn metal4_compute_argument_table_and_event_handoff() {
 }
 
 #[test]
+fn metal4_cross_queue_compute_to_indirect_render() {
+    use metal_rust::metal::{ResidencyAllocation, ResidencySetDescriptor, Size as MetalSize};
+    use metal_rust::metal4::{
+        ArgumentTableDescriptor, BufferImageLayout, CompilerDescriptor, ComputePipelineDescriptor,
+        LibraryDescriptor, LibraryFunctionDescriptor, RenderPassDescriptor,
+        RenderPipelineBuildDescriptor, RenderPipelineDescriptor, TextureRegionSelection,
+    };
+
+    let device = Device::system_default().expect("default Metal device");
+    let compiler = device
+        .new_mtl4_compiler(&CompilerDescriptor::new().unwrap())
+        .expect("Metal 4 compiler");
+    let library_desc = LibraryDescriptor::new().unwrap();
+    library_desc
+        .set_source(
+            "#include <metal_stdlib>\n\
+             using namespace metal;\n\
+             kernel void make_args(device uint *args [[buffer(0)]]) { args[0]=3; args[1]=1; args[2]=0; args[3]=0; }\n\
+             constant float2 positions[] = { float2(-1,-1), float2(3,-1), float2(-1,3) };\n\
+             vertex float4 vertex_main(uint i [[vertex_id]]) { return float4(positions[i],0,1); }\n\
+             fragment float4 fragment_main() { return float4(0,1,0,1); }",
+        )
+        .unwrap();
+    let library = compiler
+        .new_library(&library_desc)
+        .expect("compile cross-queue shaders");
+
+    let kernel_function = LibraryFunctionDescriptor::new().unwrap();
+    kernel_function.set_library(Some(&library)).unwrap();
+    kernel_function.set_name("make_args").unwrap();
+    let compute_desc = ComputePipelineDescriptor::new().unwrap();
+    compute_desc
+        .set_compute_function_descriptor(Some(&kernel_function.as_function_descriptor()))
+        .unwrap();
+    let compute_pipeline = compiler
+        .new_compute_pipeline(&compute_desc, None, None)
+        .expect("compute indirect arguments pipeline");
+
+    let vertex_function = LibraryFunctionDescriptor::new().unwrap();
+    vertex_function.set_library(Some(&library)).unwrap();
+    vertex_function.set_name("vertex_main").unwrap();
+    let fragment_function = LibraryFunctionDescriptor::new().unwrap();
+    fragment_function.set_library(Some(&library)).unwrap();
+    fragment_function.set_name("fragment_main").unwrap();
+    let render_desc = RenderPipelineDescriptor::new().unwrap();
+    render_desc
+        .set_vertex_function_descriptor(Some(&vertex_function.as_function_descriptor()))
+        .unwrap();
+    render_desc
+        .set_fragment_function_descriptor(Some(&fragment_function.as_function_descriptor()))
+        .unwrap();
+    render_desc
+        .color_attachments()
+        .unwrap()
+        .unwrap()
+        .attachment(0)
+        .unwrap()
+        .unwrap()
+        .set_pixel_format(PixelFormat::RGBA8_UNORM)
+        .unwrap();
+    let render_pipeline = compiler
+        .new_render_pipeline(
+            RenderPipelineBuildDescriptor::Render(&render_desc),
+            None,
+            None,
+        )
+        .expect("indirect render pipeline");
+
+    let arguments = device.new_buffer(16, ResourceOptions::SHARED).unwrap();
+    let readback = device
+        .new_buffer(4 * 4 * 4, ResourceOptions::SHARED)
+        .unwrap();
+    let target = device
+        .new_texture(
+            &TextureDescriptor::new_2d(
+                PixelFormat::RGBA8_UNORM,
+                4,
+                4,
+                ResourceOptions::SHARED,
+                TextureUsage::RENDER_TARGET,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    let residency = device
+        .new_residency_set(&ResidencySetDescriptor::new().unwrap())
+        .unwrap();
+    residency
+        .add_allocations(&[
+            ResidencyAllocation::Buffer(&arguments),
+            ResidencyAllocation::Buffer(&readback),
+            ResidencyAllocation::Texture(&target),
+        ])
+        .unwrap();
+    residency.commit().unwrap();
+
+    let producer = device.new_mtl4_command_queue().unwrap();
+    let consumer = device.new_mtl4_command_queue().unwrap();
+    producer.add_residency_set(&residency).unwrap();
+    consumer.add_residency_set(&residency).unwrap();
+    let event = device.new_event().unwrap();
+
+    let mut table_desc = ArgumentTableDescriptor::new();
+    table_desc.set_max_buffer_bind_count(1).unwrap();
+    let table = device.new_mtl4_argument_table(&table_desc).unwrap();
+    table.set_buffer(&arguments, 0, 0).unwrap();
+    let producer_allocator = device.new_mtl4_command_allocator().unwrap();
+    let mut producer_cmd = device
+        .new_mtl4_command_buffer()
+        .unwrap()
+        .begin(&producer_allocator, None)
+        .unwrap();
+    let compute = producer_cmd.compute_encoder().unwrap();
+    compute
+        .set_compute_pipeline_state(&compute_pipeline)
+        .unwrap();
+    compute.set_argument_table(Some(&table)).unwrap();
+    compute
+        .dispatch_threads(MetalSize::new(1, 1, 1), MetalSize::new(1, 1, 1))
+        .unwrap();
+    compute.end().unwrap();
+    producer
+        .submit(vec![producer_cmd.end().unwrap()], None)
+        .unwrap();
+    producer.signal_event(&event, 1).unwrap();
+
+    // The render queue must not consume the GPU-produced draw arguments until
+    // the producer queue has completed its dispatch and signaled this value.
+    consumer.wait_for_event(&event, 1).unwrap();
+    let pass = RenderPassDescriptor::new().unwrap();
+    pass.set_color_attachment(0, &target, ClearColor::new(0.0, 0.0, 0.0, 1.0))
+        .unwrap();
+    let consumer_allocator = device.new_mtl4_command_allocator().unwrap();
+    let mut render_cmd = device
+        .new_mtl4_command_buffer()
+        .unwrap()
+        .begin(&consumer_allocator, None)
+        .unwrap();
+    let render = render_cmd.render_encoder(&pass, None).unwrap();
+    render.set_render_pipeline_state(&render_pipeline).unwrap();
+    render
+        .draw_primitives_indirect(metal_rust::PrimitiveType::Triangle, &arguments, 0)
+        .unwrap();
+    render.end().unwrap();
+    consumer
+        .submit(vec![render_cmd.end().unwrap()], None)
+        .unwrap()
+        .wait()
+        .unwrap();
+
+    let readback_allocator = device.new_mtl4_command_allocator().unwrap();
+    let mut readback_cmd = device
+        .new_mtl4_command_buffer()
+        .unwrap()
+        .begin(&readback_allocator, None)
+        .unwrap();
+    let copy = readback_cmd.compute_encoder().unwrap();
+    copy.copy_texture_to_buffer(
+        &target,
+        TextureRegionSelection {
+            slice: 0,
+            level: 0,
+            region: Region::new_2d(0, 0, 4, 4),
+        },
+        &readback,
+        BufferImageLayout {
+            offset: 0,
+            bytes_per_row: 16,
+            bytes_per_image: 64,
+        },
+        None,
+    )
+    .unwrap();
+    copy.end().unwrap();
+    consumer
+        .submit(vec![readback_cmd.end().unwrap()], None)
+        .unwrap()
+        .wait()
+        .unwrap();
+    let pixels = readback.read(0, 64).unwrap();
+    for pixel in pixels.as_chunks::<4>().0 {
+        assert_eq!(*pixel, [0, 255, 0, 255]);
+    }
+    eprintln!(
+        "HARDWARE_PASS: MTL4 queue event synchronized compute-produced indirect arguments before a separate render queue draw"
+    );
+}
+
+#[test]
 fn metal4fx_temporal_constant_image_readback() {
     use metal_rust::metal::{ResidencyAllocation, ResidencySetDescriptor};
     use metal_rust::metal4::{BufferImageLayout, TextureRegionSelection};

@@ -512,3 +512,20 @@ visible and a nonzero presented timestamp. The three skips remain the
 unsupported capture destinations and two CAMetalLayer tests constrained to
 libtest worker threads; equivalent layer and drawable paths passed in the
 main-thread window process.
+
+## Metal 4 cross-queue compute-to-render — 2026-12-17
+
+Added a separate producer/consumer GPU test: queue A dispatches compute work to
+write non-indexed indirect draw arguments, then signals an `MTLEvent`; queue B
+waits for that event before consuming the arguments in an indirect render. The
+rendered 4x4 target read back as green in all 16 pixels on Apple M6 with Metal
+API Validation enabled. This directly exercises compute-to-render dependency
+across two Metal 4 queues, beyond the existing compute-to-blit event test and
+same-queue compute-to-render fence test.
+
+The candidate hardware report is
+`/Volumes/LexarSSD/Library/metal-rust-test-target/hardware-report-cross-queue-render-2026-12-17.json`.
+It records 36 passed, 3 explicitly skipped, and 1 partial scenario. The
+interpolation partial is unchanged; window pixels and Metal 4 presented-time
+checks passed. The report maps event signal/wait, queue residency, compute
+dispatch/argument binding, and indirect render to this cross-queue scenario.
