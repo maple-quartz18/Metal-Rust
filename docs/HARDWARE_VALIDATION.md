@@ -369,3 +369,20 @@ passed. The test covers ordinary viewport index selection without vertex
 amplification; vertex amplification mapping and legacy encoder viewport/scissor
 methods remain unverified. In this current scenario the MTL4 single viewport
 and single scissor setters are also not exercised.
+
+## Metal 4 instanced primitive draw — 2026-12-17
+
+Added a two-instance non-indexed draw. The vertex shader uses Metal's
+`[[instance_id]]` to select both `[[viewport_array_index]]` and the output
+color: instance 0 targets the left viewport/scissor in green, and instance 1
+targets the right viewport/scissor in red. GPU readback confirms the distinct
+columns, validating instance count, instance ID progression, and raster output
+on Apple M6 with Metal API Validation enabled. The SDK header documents IDs from
+zero through `instanceCount - 1` for this selector.
+
+The full candidate report is
+`/Volumes/LexarSSD/Library/metal-rust-test-target/hardware-report-instanced-draw-candidate-2026-12-17.json`.
+It records 35 passed, 3 skipped, and 1 partial; 154 declarations exercised,
+14 partial, and 5,058 not verified. Window pixels and presented-time checks
+passed. The base-instance overload, indexed instancing, and legacy instanced
+draw remain unverified.

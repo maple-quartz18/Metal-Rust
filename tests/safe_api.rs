@@ -2577,12 +2577,12 @@ fn metal4_compiler_render_triangle_readback() {
         .set_source(
             "#include <metal_stdlib>\n\
              using namespace metal;\n\
-             struct VertexOut { float4 position [[position]]; uint viewport [[viewport_array_index]]; };\n\
+             struct VertexOut { float4 position [[position]]; uint viewport [[viewport_array_index]]; float4 color; };\n\
              constant float2 positions[] = { float2(-1,-1), float2(3,-1), float2(-1,3) };\n\
-             vertex VertexOut vertex_view0(uint i [[vertex_id]]) { VertexOut o; o.position = float4(positions[i],0,1); o.viewport = 0; return o; }\n\
-             vertex VertexOut vertex_view1(uint i [[vertex_id]]) { VertexOut o; o.position = float4(positions[i],0,1); o.viewport = 1; return o; }\n\
-             fragment float4 fragment_main() { return float4(0,1,0,1); }\n\
-             fragment float4 fragment_indexed() { return float4(1,0,0,1); }",
+             vertex VertexOut vertex_view0(uint i [[vertex_id]]) { VertexOut o; o.position = float4(positions[i],0,1); o.viewport = 0; o.color = float4(0,1,0,1); return o; }\n\
+             vertex VertexOut vertex_view1(uint i [[vertex_id]]) { VertexOut o; o.position = float4(positions[i],0,1); o.viewport = 1; o.color = float4(1,0,0,1); return o; }\n\
+             vertex VertexOut vertex_instanced(uint i [[vertex_id]], uint instance [[instance_id]]) { VertexOut o; o.position = float4(positions[i],0,1); o.viewport = instance; o.color = instance == 0 ? float4(0,1,0,1) : float4(1,0,0,1); return o; }\n\
+             fragment float4 fragment_main(VertexOut in [[stage_in]]) { return in.color; }",
         )
         .unwrap();
     let library = compiler
@@ -2594,12 +2594,12 @@ fn metal4_compiler_render_triangle_readback() {
     let indexed_vertex = LibraryFunctionDescriptor::new().unwrap();
     indexed_vertex.set_library(Some(&library)).unwrap();
     indexed_vertex.set_name("vertex_view1").unwrap();
+    let instanced_vertex = LibraryFunctionDescriptor::new().unwrap();
+    instanced_vertex.set_library(Some(&library)).unwrap();
+    instanced_vertex.set_name("vertex_instanced").unwrap();
     let fragment = LibraryFunctionDescriptor::new().unwrap();
     fragment.set_library(Some(&library)).unwrap();
     fragment.set_name("fragment_main").unwrap();
-    let indexed_fragment = LibraryFunctionDescriptor::new().unwrap();
-    indexed_fragment.set_library(Some(&library)).unwrap();
-    indexed_fragment.set_name("fragment_indexed").unwrap();
     let desc = RenderPipelineDescriptor::new().unwrap();
     desc.set_vertex_function_descriptor(Some(&vertex.as_function_descriptor()))
         .unwrap();
@@ -2618,11 +2618,14 @@ fn metal4_compiler_render_triangle_readback() {
         .expect("Metal 4 render pipeline");
     desc.set_vertex_function_descriptor(Some(&indexed_vertex.as_function_descriptor()))
         .unwrap();
-    desc.set_fragment_function_descriptor(Some(&indexed_fragment.as_function_descriptor()))
-        .unwrap();
     let indexed_pipeline = compiler
         .new_render_pipeline(RenderPipelineBuildDescriptor::Render(&desc), None, None)
         .expect("Metal 4 indexed render pipeline");
+    desc.set_vertex_function_descriptor(Some(&instanced_vertex.as_function_descriptor()))
+        .unwrap();
+    let instanced_pipeline = compiler
+        .new_render_pipeline(RenderPipelineBuildDescriptor::Render(&desc), None, None)
+        .expect("Metal 4 instanced render pipeline");
     let texture = device
         .new_texture(
             &TextureDescriptor::new_2d(
@@ -2693,6 +2696,9 @@ fn metal4_compiler_render_triangle_readback() {
         0..6,
     )
     .unwrap();
+    enc.set_render_pipeline_state(&instanced_pipeline).unwrap();
+    enc.draw_primitives_instanced(metal_rust::PrimitiveType::Triangle, 0, 3, 2)
+        .unwrap();
     enc.end().unwrap();
     queue
         .submit(vec![cmd.end().unwrap()], None)
