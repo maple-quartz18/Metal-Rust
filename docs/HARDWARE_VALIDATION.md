@@ -418,3 +418,24 @@ The full candidate report is
 It records 35 passed, 3 skipped, and 1 partial; 156 declarations exercised,
 14 partial, and 5,056 not verified. Window pixels and presented-time checks
 passed. Indexed base-instance and indirect indexed draws remain unverified.
+
+## Metal 4 non-indexed indirect primitive draw — 2026-12-17
+
+Added an indirect render draw backed by a resident 16-byte argument buffer with
+`vertexCount = 3`, `instanceCount = 2`, `vertexStart = 0`, and
+`baseInstance = 0`. The shader uses the instance IDs to select the two
+viewport/scissor entries; pixel readback matches the direct instanced draw.
+This exercises argument-buffer address/range validation, residency, the MTL4
+indirect selector, and rendered output on Apple M6 with Metal API Validation
+enabled. The SDK declares the four consecutive `uint32_t` fields and requires
+4-byte address alignment; the safe facade checks the 16-byte range and 4-byte
+offset alignment.
+
+The full candidate report is
+`/Volumes/LexarSSD/Library/metal-rust-test-target/hardware-report-indirect-draw-candidate-2026-12-17.json`.
+It records 35 passed, 3 skipped, and 1 partial; 157 declarations exercised,
+14 partial, and 5,055 not verified. Window pixels and presented-time checks
+passed. The arguments in this scenario are CPU-written before GPU submission;
+compute-produced indirect arguments and their synchronization remain
+unverified. Indexed indirect draw and indirect-command-buffer execution also
+remain unverified.

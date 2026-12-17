@@ -2652,6 +2652,12 @@ fn metal4_compiler_render_triangle_readback() {
     let buffer = device.new_buffer(64, ResourceOptions::SHARED).unwrap();
     let indices = device.new_buffer(6, ResourceOptions::SHARED).unwrap();
     indices.write(0, &[0, 0, 1, 0, 2, 0]).unwrap();
+    let indirect_arguments = device.new_buffer(16, ResourceOptions::SHARED).unwrap();
+    let indirect_bytes = [3_u32, 2, 0, 0]
+        .into_iter()
+        .flat_map(u32::to_ne_bytes)
+        .collect::<Vec<_>>();
+    indirect_arguments.write(0, &indirect_bytes).unwrap();
     let residency = device
         .new_residency_set(&ResidencySetDescriptor::new().unwrap())
         .unwrap();
@@ -2660,6 +2666,7 @@ fn metal4_compiler_render_triangle_readback() {
             ResidencyAllocation::Texture(&texture),
             ResidencyAllocation::Buffer(&buffer),
             ResidencyAllocation::Buffer(&indices),
+            ResidencyAllocation::Buffer(&indirect_arguments),
         ])
         .unwrap();
     residency.commit().unwrap();
@@ -2724,6 +2731,8 @@ fn metal4_compiler_render_triangle_readback() {
         2,
     )
     .unwrap();
+    enc.draw_primitives_indirect(metal_rust::PrimitiveType::Triangle, &indirect_arguments, 0)
+        .unwrap();
     enc.end().unwrap();
     queue
         .submit(vec![cmd.end().unwrap()], None)
