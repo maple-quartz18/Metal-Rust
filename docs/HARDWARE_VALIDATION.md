@@ -295,9 +295,26 @@ changing the encoder reference to 2 rejects the later blue draw. All pixels
 read back green on Apple M6, covering stencil clear, attachment binding,
 front/back descriptor setup, reference updates, comparison, and write masks.
 
-The full M6 report with Metal API Validation records 34 passed, 3 skipped with
-explicit reasons, and the existing dynamic MetalFX interpolation partial.
+After PR #28 merged, the full hardware report was rerun with Metal API
+Validation enabled from clean main revision
+`454ce37440be663bb3c055b28e52e4b74a585952`. It records 34 passed, 3 skipped
+with explicit reasons, and the existing dynamic MetalFX interpolation partial.
 The ledger reports 139 declarations exercised, 14 associated with the partial
 interpolation path, and 5,073 unverified. Window pixels and presented-time
 validation passed. The report artifact is
-`/Volumes/LexarSSD/Library/metal-rust-test-target/hardware-report-stencil-pr28-2026-12-17.json`.
+`/Volumes/LexarSSD/Library/metal-rust-test-target/hardware-report-main-after-pr28-2026-12-17.json`.
+
+## Metal 4 alpha-blending verification — 2026-12-17
+
+Added an MTL4 render pipeline with blending enabled and explicit RGB/alpha
+factors and Add operations. The pass clears the target blue, then draws a
+half-alpha red triangle. All 16 readback pixels are approximately
+`(128, 0, 128, 255)`, proving source-alpha blending combined the source and
+destination colors. Metal API Validation was enabled for this M6 run.
+
+The hardware ledger marks 13 blend-related declarations exercised by the
+passing pixel test. The full report records 35 passed, 3 skipped with explicit
+reasons, 1 existing dynamic MetalFX interpolation partial, 152 declarations
+exercised, 14 partial, and 5,060 unverified. Window pixels and presented-time
+validation passed. The report artifact is
+`/Volumes/LexarSSD/Library/metal-rust-test-target/hardware-report-blending-pr29-2026-12-17.json`.

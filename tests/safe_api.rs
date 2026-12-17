@@ -3146,6 +3146,178 @@ fn metal4_stencil_test_uses_attachment_and_reference_value() {
 }
 
 #[test]
+fn metal4_blend_pipeline_composites_fragment_on_color_attachment() {
+    use metal_rust::metal::{
+        BlendFactor, BlendOperation, ResidencyAllocation, ResidencySetDescriptor,
+    };
+    use metal_rust::metal4::{
+        BlendState, BufferImageLayout, CompilerDescriptor, LibraryDescriptor,
+        LibraryFunctionDescriptor, RenderPassDescriptor, RenderPipelineBuildDescriptor,
+        RenderPipelineDescriptor, TextureRegionSelection,
+    };
+
+    let device = Device::system_default().expect("default Metal device");
+    let compiler = device
+        .new_mtl4_compiler(&CompilerDescriptor::new().unwrap())
+        .expect("Metal 4 compiler");
+    let library_desc = LibraryDescriptor::new().unwrap();
+    library_desc
+        .set_source(
+            "#include <metal_stdlib>\n\
+             using namespace metal;\n\
+             vertex float4 vertex_main(uint i [[vertex_id]]) { constexpr float2 p[] = { float2(-1,-1), float2(3,-1), float2(-1,3) }; return float4(p[i],0,1); }\n\
+             fragment float4 fragment_overlay() { return float4(1,0,0,0.5); }",
+        )
+        .unwrap();
+    let library = compiler
+        .new_library(&library_desc)
+        .expect("Metal 4 blending shader compilation");
+    let vertex = LibraryFunctionDescriptor::new().unwrap();
+    vertex.set_library(Some(&library)).unwrap();
+    vertex.set_name("vertex_main").unwrap();
+    let fragment = LibraryFunctionDescriptor::new().unwrap();
+    fragment.set_library(Some(&library)).unwrap();
+    fragment.set_name("fragment_overlay").unwrap();
+
+    let pipeline_desc = RenderPipelineDescriptor::new().unwrap();
+    pipeline_desc
+        .set_vertex_function_descriptor(Some(&vertex.as_function_descriptor()))
+        .unwrap();
+    pipeline_desc
+        .set_fragment_function_descriptor(Some(&fragment.as_function_descriptor()))
+        .unwrap();
+    let attachment = pipeline_desc
+        .color_attachments()
+        .unwrap()
+        .unwrap()
+        .attachment(0)
+        .unwrap()
+        .unwrap();
+    attachment
+        .set_pixel_format(PixelFormat::RGBA8_UNORM)
+        .unwrap();
+    attachment
+        .set_blending_state(BlendState::BlendStateEnabled)
+        .unwrap();
+    attachment
+        .set_source_rgb_blend_factor(BlendFactor::BlendFactorSourceAlpha)
+        .unwrap();
+    attachment
+        .set_destination_rgb_blend_factor(BlendFactor::BlendFactorOneMinusSourceAlpha)
+        .unwrap();
+    attachment
+        .set_rgb_blend_operation(BlendOperation::BlendOperationAdd)
+        .unwrap();
+    attachment
+        .set_source_alpha_blend_factor(BlendFactor::BlendFactorOne)
+        .unwrap();
+    attachment
+        .set_destination_alpha_blend_factor(BlendFactor::BlendFactorOneMinusSourceAlpha)
+        .unwrap();
+    attachment
+        .set_alpha_blend_operation(BlendOperation::BlendOperationAdd)
+        .unwrap();
+    let pipeline = compiler
+        .new_render_pipeline(
+            RenderPipelineBuildDescriptor::Render(&pipeline_desc),
+            None,
+            None,
+        )
+        .expect("Metal 4 alpha-blending pipeline");
+
+    let color = device
+        .new_texture(
+            &TextureDescriptor::new_2d(
+                PixelFormat::RGBA8_UNORM,
+                4,
+                4,
+                ResourceOptions::SHARED,
+                TextureUsage::RENDER_TARGET,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    let readback = device.new_buffer(64, ResourceOptions::SHARED).unwrap();
+    let residency = device
+        .new_residency_set(&ResidencySetDescriptor::new().unwrap())
+        .unwrap();
+    residency
+        .add_allocations(&[
+            ResidencyAllocation::Texture(&color),
+            ResidencyAllocation::Buffer(&readback),
+        ])
+        .unwrap();
+    residency.commit().unwrap();
+    let queue = device.new_mtl4_command_queue().unwrap();
+    queue.add_residency_set(&residency).unwrap();
+
+    let pass = RenderPassDescriptor::new().unwrap();
+    pass.set_color_attachment(0, &color, ClearColor::new(0.0, 0.0, 1.0, 1.0))
+        .unwrap();
+    let allocator = device.new_mtl4_command_allocator().unwrap();
+    let mut command_buffer = device
+        .new_mtl4_command_buffer()
+        .unwrap()
+        .begin(&allocator, None)
+        .unwrap();
+    let encoder = command_buffer.render_encoder(&pass, None).unwrap();
+    encoder.set_render_pipeline_state(&pipeline).unwrap();
+    encoder
+        .draw_primitives(metal_rust::PrimitiveType::Triangle, 0, 3)
+        .unwrap();
+    encoder.end().unwrap();
+    queue
+        .submit(vec![command_buffer.end().unwrap()], None)
+        .unwrap()
+        .wait()
+        .unwrap();
+
+    let allocator = device.new_mtl4_command_allocator().unwrap();
+    let mut command_buffer = device
+        .new_mtl4_command_buffer()
+        .unwrap()
+        .begin(&allocator, None)
+        .unwrap();
+    let encoder = command_buffer.compute_encoder().unwrap();
+    encoder
+        .copy_texture_to_buffer(
+            &color,
+            TextureRegionSelection {
+                slice: 0,
+                level: 0,
+                region: Region::new_2d(0, 0, 4, 4),
+            },
+            &readback,
+            BufferImageLayout {
+                offset: 0,
+                bytes_per_row: 16,
+                bytes_per_image: 64,
+            },
+            None,
+        )
+        .unwrap();
+    encoder.end().unwrap();
+    queue
+        .submit(vec![command_buffer.end().unwrap()], None)
+        .unwrap()
+        .wait()
+        .unwrap();
+
+    for (index, pixel) in readback
+        .read(0, 64)
+        .unwrap()
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .enumerate()
+    {
+        for (actual, expected) in pixel.iter().zip([128_u8, 0, 128, 255]) {
+            assert!(actual.abs_diff(expected) <= 1, "pixel {index}: {pixel:?}");
+        }
+    }
+}
+
+#[test]
 fn metal4_compute_texture_argument_table_readback() {
     use metal_rust::metal::{ResidencyAllocation, ResidencySetDescriptor};
     use metal_rust::metal4::{
