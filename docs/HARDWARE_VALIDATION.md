@@ -539,30 +539,32 @@ declarations exercised, 14 partial, and 5,053 not verified. The cross-queue
 compute-to-indirect-render readback passed again. The interpolation partial is
 unchanged, and window pixels plus the Metal 4 presented-time check passed.
 
-## MetalFX moving-depth input follow-up — 2026-12-17
+## Correction to PR #43's interpolation depth evidence — 2026-12-17
 
-The synthetic moving-bar scene now gives the foreground bar and background
-different depth values and explicitly sets reverse-Z on both the temporal
-scaler and frame interpolator. This matches the SDK's documented default depth
-convention (zero is far) and avoids using one constant depth for foreground and
-background. On Apple M6, the interpolation output remains current-frame-only:
-the readback bounds are still `60..=99` with centroid `79.5`. This rules out
-the uniform-depth input as the sole cause, but leaves dynamic interpolation
-unverified.
+An audit found that PR #43's depth fixture patch matched earlier, similar code
+instead of the dynamic moving-bar scenario. It changed the legacy temporal
+scaler constant-image input and enabled reverse-Z in the static interpolator
+test. The dynamic interpolation test still used a uniform `0.5` depth texture
+and did not set `FrameInterpolatorBase::depthReversed`. Therefore the PR #43
+report and the preceding “moving-depth input” summary do **not** demonstrate
+the dynamic test with foreground/background depth. The reported 15 partial
+declarations also assigned the frame-interpolator depth setter to that dynamic
+scenario even though the setter ran in the static test.
 
-The full candidate report is
-`/Volumes/LexarSSD/Library/metal-rust-test-target/hardware-report-interpolation-depth-2026-12-17.json`.
-It records 36 passed, 3 explicitly skipped, and 1 partial scenario; 159
-declarations exercised, 15 partial, and 5,052 not verified. The report now
-associates `FrameInterpolatorBase::set_depth_reversed` with the partial hardware
-scenario so the configuration itself is recorded even though the image result
-is unresolved.
+The correction restores the unrelated constant-image fixture and moves the
+foreground/background depth pattern and explicit reverse-Z configuration into
+the moving-bar test. That test copies the actual R32Float texture back through a
+Metal 4 command buffer and asserts foreground `1.0` and background `0.0` before
+running the interpolator. A new full hardware report below records the corrected
+fixture and its actual interpolation result.
 
-After PR #43 merged, clean main at revision
-`7e2a014d47a2cdd27b41211417c00aa0410b873d` was rerun on the M6 host with Metal
-API Validation and the window smoke. The artifact is
-`/Volumes/LexarSSD/Library/metal-rust-test-target/hardware-report-main-after-pr43-2026-12-17.json`.
-It records 36 passed, 3 explicitly skipped, and 1 partial scenario; 159
-declarations exercised, 15 partial, and 5,052 not verified. Reverse-Z and
-foreground/background depth readback checks pass, while dynamic interpolation
-remains unresolved. Window pixels and the Metal 4 presented-time check pass.
+On Apple M6/macOS 27.2.1 with Metal API Validation, the corrected candidate
+report is
+`/Volumes/LexarSSD/Library/metal-rust-test-target/hardware-report-interpolation-depth-fixture-correction-2026-12-17.json`.
+It records 36 passed, 3 explicitly skipped, and 1 partial scenario; 160
+declarations exercised, 14 partial, and 5,052 not verified. GPU readback
+confirms the intended reverse-Z values in the bound depth texture. The
+interpolator still returns the current bar (`x=60..=99`, centroid `79.5`), so
+dynamic interpolation remains unresolved. This report was generated from base
+revision `e175f41b40ccbdcf2f66a3b8368ecdff68a13193` with the three listed working
+tree changes.

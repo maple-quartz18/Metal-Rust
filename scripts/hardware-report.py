@@ -182,7 +182,9 @@ EXERCISED = {
 PARTIAL_SCENARIO_PASS_MARKERS = {
     'metal4fx_interpolator_motion_frame_readback': (
         'HARDWARE_PASS: MetalFX interpolator input/output dimensions, formats, '
-        'and required texture usages match bound textures'
+        'and required texture usages match bound textures',
+        'HARDWARE_PASS: reverse-Z enabled; foreground depth=1.0 and background '
+        'depth=0.0 verified by Metal 4 texture readback',
     ),
 }
 
@@ -207,6 +209,7 @@ PARTIAL_SCENARIO_PASS_DECLARATIONS = {
     'metal_fx::FrameInterpolatorBase::depth_texture_usage',
     'metal_fx::FrameInterpolatorBase::motion_texture_usage',
     'metal_fx::FrameInterpolatorBase::output_texture_usage',
+    'metal_fx::FrameInterpolatorBase::set_depth_reversed',
     'metal::Texture::width',
     'metal::Texture::height',
     'metal::Texture::pixel_format',
@@ -374,7 +377,8 @@ def main():
             outcome
             and mapping['rust'] in PARTIAL_SCENARIO_PASS_DECLARATIONS
             and PARTIAL_SCENARIO_PASS_MARKERS.get(test)
-            and PARTIAL_SCENARIO_PASS_MARKERS[test] in outcome['output']
+            and all(marker in outcome['output']
+                    for marker in PARTIAL_SCENARIO_PASS_MARKERS[test])
         )
         report['declarations'][declaration] = {
             'rust': mapping['rust'], 'test': test,

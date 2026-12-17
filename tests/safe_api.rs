@@ -1285,15 +1285,13 @@ fn metalfx_temporal_constant_image_readback() {
             256,
         )
         .unwrap();
-    let mut depth_bytes = vec![0_u8; 64 * 64 * 4];
-    for y in 24..40 {
-        for x in 30..50 {
-            let offset = (y * 64 + x) * 4;
-            depth_bytes[offset..offset + 4].copy_from_slice(&1.0_f32.to_ne_bytes());
-        }
-    }
     depth
-        .replace_region_2d(Region::new_2d(0, 0, 64, 64), 0, &depth_bytes, 256)
+        .replace_region_2d(
+            Region::new_2d(0, 0, 64, 64),
+            0,
+            &0.5_f32.to_ne_bytes().repeat(64 * 64),
+            256,
+        )
         .unwrap();
     motion
         .replace_region_2d(
@@ -1915,7 +1913,6 @@ fn metal4fx_interpolator_static_frames_readback() {
     fx.set_delta_time(1.0 / 60.0).unwrap();
     fx.set_near_plane(0.1).unwrap();
     fx.set_far_plane(100.0).unwrap();
-    fx.set_depth_reversed(true).unwrap();
     fx.set_field_of_view(60.0).unwrap();
     fx.set_aspect_ratio(1.0).unwrap();
     let buffer = device.new_buffer(65536, ResourceOptions::SHARED).unwrap();
@@ -2048,6 +2045,7 @@ fn metal4fx_interpolator_motion_frame_readback() {
     fx.set_delta_time(1.0 / 60.0).unwrap();
     fx.set_near_plane(0.1).unwrap();
     fx.set_far_plane(100.0).unwrap();
+    fx.set_depth_reversed(true).unwrap();
     fx.set_field_of_view(60.0).unwrap();
     fx.set_aspect_ratio(1.0).unwrap();
 
@@ -2131,13 +2129,15 @@ fn metal4fx_interpolator_motion_frame_readback() {
     current_input
         .replace_region_2d(Region::new_2d(0, 0, 64, 64), 0, &moving_bar(30), 256)
         .unwrap();
+    let mut depth_bytes = vec![0_u8; 64 * 64 * 4];
+    for y in 24..40 {
+        for x in 30..50 {
+            let offset = (y * 64 + x) * 4;
+            depth_bytes[offset..offset + 4].copy_from_slice(&1.0_f32.to_ne_bytes());
+        }
+    }
     depth
-        .replace_region_2d(
-            Region::new_2d(0, 0, 64, 64),
-            0,
-            &0.5_f32.to_ne_bytes().repeat(64 * 64),
-            256,
-        )
+        .replace_region_2d(Region::new_2d(0, 0, 64, 64), 0, &depth_bytes, 256)
         .unwrap();
     let mut motion_bytes = vec![0_u8; 64 * 64 * 4];
     let negative_ten = 0xC900_u16.to_ne_bytes(); // IEEE-754 binary16 -10.0
@@ -2189,11 +2189,52 @@ fn metal4fx_interpolator_motion_frame_readback() {
     residency.commit().unwrap();
     let queue = device.new_mtl4_command_queue().unwrap();
     queue.add_residency_set(&residency).unwrap();
+    assert!(fx.is_depth_reversed().unwrap());
     temporal_scaler.set_depth_texture(Some(&depth)).unwrap();
     temporal_scaler.set_motion_texture(Some(&motion)).unwrap();
     temporal_scaler.set_depth_reversed(true).unwrap();
     temporal_scaler.set_input_content_width(64).unwrap();
     temporal_scaler.set_input_content_height(64).unwrap();
+    let depth_allocator = device.new_mtl4_command_allocator().unwrap();
+    let mut depth_cmd = device
+        .new_mtl4_command_buffer()
+        .unwrap()
+        .begin(&depth_allocator, None)
+        .unwrap();
+    let depth_encoder = depth_cmd.compute_encoder().unwrap();
+    depth_encoder
+        .copy_texture_to_buffer(
+            &depth,
+            TextureRegionSelection {
+                slice: 0,
+                level: 0,
+                region: Region::new_2d(0, 0, 64, 64),
+            },
+            &buffer,
+            BufferImageLayout {
+                offset: 0,
+                bytes_per_row: 256,
+                bytes_per_image: 64 * 64 * 4,
+            },
+            None,
+        )
+        .unwrap();
+    depth_encoder.end().unwrap();
+    queue
+        .submit(vec![depth_cmd.end().unwrap()], None)
+        .unwrap()
+        .wait()
+        .unwrap();
+    let depth_readback = buffer.read(0, 64 * 64 * 4).unwrap();
+    let depth_at = |x: usize, y: usize| {
+        let offset = (y * 64 + x) * 4;
+        f32::from_ne_bytes(depth_readback[offset..offset + 4].try_into().unwrap())
+    };
+    assert_eq!(depth_at(40, 32), 1.0, "foreground reverse-Z depth");
+    assert_eq!(depth_at(10, 32), 0.0, "background reverse-Z depth");
+    eprintln!(
+        "HARDWARE_PASS: reverse-Z enabled; foreground depth=1.0 and background depth=0.0 verified by Metal 4 texture readback"
+    );
     // Feed the interpolator the actual outputs from the associated temporal
     // scaler, and verify each output still contains its frame's moving bar.
     for (color, scaled, reset) in [
