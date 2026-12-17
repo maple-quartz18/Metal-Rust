@@ -60,14 +60,21 @@ Additional presentation diagnostics on the same host:
   `Layer::with_device` and its pixel-format round trip on the main thread.
 
 The post-merge run on revision `538fe1d` captured drawable ID 1, one callback,
-zero `presentedTime`, and 33,857 matching window pixels.
+zero `presentedTime`, and 33,857 matching window pixels. Subsequent runs
+identified two validation defects: the Metal 4 smoke omitted the required
+`MTL4CommandQueue.waitForDrawable` before submitting work targeting a drawable,
+and the window checker compared color-managed screenshot bytes against linear
+clear-color values. The smoke now waits before submit, captures after the
+presented callback, and checks a broad green-channel range. The Metal 4 SDK
+header requires the wait before committing command buffers targeting that
+drawable; it returns immediately on the CPU and schedules display-side reuse
+synchronization.
 
-These results rule out continuous submission rate and the Rust FFI timestamp
-selector/type, presentation entry point, display synchronization flag, and
-continuous submission rate as the sole cause. The timestamp remains unresolved
-at the window-server/driver/runtime boundary on this host. The native Swift
-control accepts `--drawable-present`, `--display-sync-on`, and
-`--display-sync-off` for reproducing these comparisons.
+The native Swift control accepts `--drawable-present`, `--display-sync-on`,
+and `--display-sync-off` for reproducing these comparisons. `presentedTime`
+returns zero for frames that have not been presented or were skipped, so a zero
+sample is not by itself a failed presentation. The window test records the
+callback, timestamp, and captured pixels separately.
 
 The main-thread window smoke also creates a `CAMetalLayer` with no device,
 checks its initial device state and configures its pixel format before setting
@@ -84,6 +91,25 @@ Tools; both start attempts return `MTLCaptureErrorDomain` code 1
 marks this scenario `skipped` with both capability results and native error
 details, rather than treating every Metal error as an environment skip. A
 destination that advertises support but fails to start is a test failure.
+
+The latest candidate-worktree report (before commit),
+`/Volumes/LexarSSD/Library/metal-rust-test-target/hardware-report-drawable-wait-final-2026-12-17.json`,
+contains **32 passed, 3 skipped, 1 partial** scenarios. It ran with
+`MTL_DEBUG_LAYER=1` on the same Apple M6/macOS 27.2.1 host, from the source
+revision recorded in the JSON with the five listed working-tree changes. The
+main-thread Metal-Rust window test acquired and presented a drawable, received
+one callback with nonzero `presentedTime`, and captured 136,332 sampled green
+pixels. A native MTL4 control received 36 callbacks, 35 with nonzero
+`presentedTime`, and also reported its window visible. Thus the earlier
+all-zero timestamp and missed-pixel observations were not reproducible after
+the wait and checker fixes. `presentedTime` remains a per-frame diagnostic,
+not a mandatory nonzero invariant.
+
+The remaining partial is the dynamic frame-interpolation result described
+above (0/10 expected leading-edge samples; 10/10 current-only trailing-edge
+samples). The three skips remain capture-runtime support and the two
+worker-thread-only CAMetalLayer tests; equivalent layer and drawable flows
+were exercised in the main-thread window process.
 
 ## M6 feature result record — 2026-12-17
 

@@ -15,6 +15,7 @@ final class Reference: NSObject, NSApplicationDelegate {
     let useTransactionPresentation = CommandLine.arguments.contains("--transaction")
     let useDrawablePresentAtTime = CommandLine.arguments.contains("--present-at-time")
     let useDirectDrawablePresent = CommandLine.arguments.contains("--drawable-present")
+    let useMetal4 = CommandLine.arguments.contains("--metal4")
     let displaySyncOverride: Bool? = CommandLine.arguments.contains("--display-sync-on") ? true
         : CommandLine.arguments.contains("--display-sync-off") ? false : nil
     let oneShot = CommandLine.arguments.contains("--single-frame")
@@ -41,7 +42,9 @@ final class Reference: NSObject, NSApplicationDelegate {
         print("native uses MTLDrawable.presentAtTime=\(useDrawablePresentAtTime)")
         print("native uses MTLDrawable.present=\(useDirectDrawablePresent)")
         print("native displaySyncEnabled=\(layer.displaySyncEnabled)")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.draw() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            if self.useMetal4 { self.drawMetal4() } else { self.draw() }
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { self.finish() }
     }
     func draw() {
@@ -69,6 +72,37 @@ final class Reference: NSObject, NSApplicationDelegate {
             command.present(drawable)
         }
         command.commit()
+        count += 1
+    }
+    func drawMetal4() {
+        guard let drawable = layer.nextDrawable(),
+              let commandQueue = device.makeMTL4CommandQueue(),
+              let allocator = device.makeCommandAllocator(),
+              let command = device.makeCommandBuffer() else {
+            fputs("Metal 4 drawable or command objects unavailable\n", stderr)
+            exit(1)
+        }
+        let descriptor = MTL4RenderPassDescriptor()
+        descriptor.colorAttachments[0].texture = drawable.texture
+        descriptor.colorAttachments[0].loadAction = .clear
+        descriptor.colorAttachments[0].storeAction = .store
+        descriptor.colorAttachments[0].clearColor = MTLClearColor(red: 0.1, green: 0.6, blue: 0.3, alpha: 1.0)
+        command.beginCommandBuffer(allocator: allocator)
+        command.makeRenderCommandEncoder(descriptor: descriptor)!.endEncoding()
+        command.endCommandBuffer()
+        drawable.addPresentedHandler { presented in
+            self.presentedCount += 1
+            self.lastPresentedTime = presented.presentedTime
+            self.drawableID = presented.drawableID
+            if presented.presentedTime > 0 { self.nonzeroPresentedTimes += 1 }
+            if !self.oneShot {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { self.drawMetal4() }
+            }
+        }
+        commandQueue.waitForDrawable(drawable)
+        commandQueue.commit([command])
+        commandQueue.signalDrawable(drawable)
+        drawable.present()
         count += 1
     }
     func finish() {

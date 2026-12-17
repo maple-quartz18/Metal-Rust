@@ -27,7 +27,9 @@ for y in stride(from: 0, to: bitmap.pixelsHigh, by: 3) {
         let r = Int((color.redComponent * 255).rounded())
         let g = Int((color.greenComponent * 255).rounded())
         let b = Int((color.blueComponent * 255).rounded())
-        if abs(r - 25) < 14 && abs(g - 166) < 14 && abs(b - 95) < 14 {
+        // The captured window is color-managed by WindowServer; the encoded
+        // screen RGB values differ from the linear clear-color components.
+        if g > 120 && g - r > 40 && g - b > 10 && r < 160 && b < 190 {
             matches += 1
         }
     }

@@ -27,7 +27,7 @@ enum UserEvent {
         id: usize,
         time: Result<f64, String>,
     },
-    CaptureWindow,
+    CaptureWindow { presented: bool },
 }
 
 struct App {
@@ -38,6 +38,7 @@ struct App {
     deadline: Instant,
     presented_callbacks: usize,
     last_presented_time: Option<f64>,
+    capture_scheduled: bool,
 }
 
 impl App {
@@ -137,9 +138,9 @@ impl App {
         let mut command = device.new_mtl4_command_buffer()?.begin(&allocator, None)?;
         command.render_encoder(&pass, None)?.end()?;
 
-        // Metal 4 contract: submit all work targeting the drawable, signal it,
-        // then request presentation. `wait_for_drawable` is for later GPU work
-        // that must wait until the display releases this drawable.
+        // Metal 4 requires a queue-side wait before submitting commands that
+        // write the drawable, then a signal before requesting presentation.
+        queue.wait_for_drawable(&drawable)?;
         let submitted = queue.submit(vec![command.end()?], None)?;
         queue.signal_drawable(&drawable)?;
         drawable.present()?;
@@ -178,6 +179,14 @@ impl ApplicationHandler<UserEvent> for App {
                 if time.is_finite() && time > 0.0 {
                     self.last_presented_time = Some(time);
                 }
+                if !self.capture_scheduled {
+                    self.capture_scheduled = true;
+                    let proxy = self.proxy.clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(Duration::from_secs(1));
+                        let _ = proxy.send_event(UserEvent::CaptureWindow { presented: true });
+                    });
+                }
             }
             UserEvent::Presented {
                 id,
@@ -186,7 +195,7 @@ impl ApplicationHandler<UserEvent> for App {
                 eprintln!("presented callback failed: {error}");
                 eprintln!("drawable id={id}");
             }
-            UserEvent::CaptureWindow => {
+            UserEvent::CaptureWindow { presented } => {
                 if let Err(error) = std::process::Command::new("/usr/bin/swift")
                     .args([
                         "tools/metal4-window-smoke/CaptureWindow.swift",
@@ -196,6 +205,9 @@ impl ApplicationHandler<UserEvent> for App {
                     .status()
                 {
                     eprintln!("window capture helper failed: {error}");
+                }
+                if !presented {
+                    eprintln!("window capture timed out before a presented callback");
                 }
                 event_loop.exit();
             }
@@ -262,19 +274,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         deadline: Instant::now() + Duration::from_secs(10),
         presented_callbacks: 0,
         last_presented_time: None,
+        capture_scheduled: false,
     };
     let proxy = app.proxy.clone();
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(2));
-        let _ = proxy.send_event(UserEvent::CaptureWindow);
+        let _ = proxy.send_event(UserEvent::CaptureWindow { presented: false });
     });
     event_loop.run_app(&mut app)?;
-    if app.last_presented_time.is_none() {
+    if app.presented_callbacks == 0 {
         return Err(format!(
-            "window drawable presented callback reported zero in {} callbacks",
+            "window drawable had no presented callback; callbacks={}",
             app.presented_callbacks
         )
         .into());
+    }
+    if app.last_presented_time.is_none() {
+        eprintln!(
+            "window drawable presentedTime was zero in {} callbacks",
+            app.presented_callbacks
+        );
     }
     Ok(())
 }

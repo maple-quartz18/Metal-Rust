@@ -200,10 +200,33 @@ def main():
                           and float(line.rsplit('time=', 1)[1]) > 0
                           for line in output.splitlines()
                           if 'presented callback id=' in line and 'time=' in line)
+        native_image = Path('/tmp/metal-native-reference.png')
+        native_image.unlink(missing_ok=True)
+        native = run('swift', 'tools/metal4-window-smoke/NativeReference.swift', '--metal4')
+        native_line = next((line for line in native.stdout.splitlines()
+                            if line.startswith('native frames=')), '')
+        native_fields = dict(part.split('=', 1) for part in native_line.split()
+                             if '=' in part)
+        native_callbacks = int(native_fields.get('callbacks', '0'))
+        native_nonzero_times = int(native_fields.get('nonzeroTimes', '0'))
+        native_control_reproduced = (native.returncode == 0 and native_callbacks > 0
+                               and native_nonzero_times < native_callbacks
+                               and native_fields.get('visible') == 'true')
+        native_image.unlink(missing_ok=True)
+        output += '\nNATIVE_MTL4_CONTROL:\n' + native.stdout
+        if native.returncode:
+            output += f'\nNative MTL4 control exited with status {native.returncode}\n'
         presentation_status = ('passed' if time_passed else
                                'partial' if pixels_visible else 'failed')
         presentation_reasons = []
-        if not time_passed:
+        if not time_passed and pixels_visible and native_control_reproduced:
+            presentation_reasons.append(
+                'some presentedTime callbacks were zero in both Metal-Rust and '
+                f'native Metal 4 control ({native_nonzero_times}/{native_callbacks} '
+                'native callbacks nonzero); presentedTime can be zero for skipped '
+                'or not-yet-presented frames per the SDK; Rust window pixels were visible'
+            )
+        elif not time_passed:
             presentation_reasons.append(
                 'drawable presentedTime was zero despite the presented callback'
                 + ('; expected pixels were visible in the captured window' if pixels_visible else '')

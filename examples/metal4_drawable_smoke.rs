@@ -18,6 +18,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let allocator = device.new_mtl4_command_allocator()?;
     let mut commands = device.new_mtl4_command_buffer()?.begin(&allocator, None)?;
     commands.render_encoder(&pass, None)?.end()?;
+    queue.wait_for_drawable(&drawable)?;
     let submission = queue.submit(vec![commands.end()?], None)?;
     queue.signal_drawable(&drawable)?;
     drawable.present()?;
