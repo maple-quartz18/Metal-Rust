@@ -124,11 +124,12 @@ to the interpolator. The corrected scaler-to-interpolator path still returns
 the current frame in the moving-bar check on this host; this records an
 unresolved integration result, not proof of a MetalFX runtime defect.
 
-The corrected candidate was rerun on the same M6 host after PR #17. Its report
-is `/Volumes/LexarSSD/Library/metal-rust-test-target/hardware-report-scaled-interpolation-2026-12-17.json`;
-the JSON records the exact source revision and hashes of the modified test and
-this document. Counts remain 31 passed, 3 skipped, and 2 partial. The temporal
-scaler readbacks confirm the previous and current bars survive scaling at their
+After PR #18 merged, the corrected scenario was rerun on the same M6 host at
+revision `c1749e896746fc5f539284b1d507a90c4d4ad489` with a clean working tree.
+Its report is
+`/Volumes/LexarSSD/Library/metal-rust-test-target/hardware-report-scaled-interpolation-2026-12-17.json`.
+Counts remain 31 passed, 3 skipped, and 2 partial. The temporal scaler
+readbacks confirm the previous and current bars survive scaling at their
 expected output positions; the subsequent interpolation output still matches
 the current-only bar pattern.
 
