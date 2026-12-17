@@ -214,3 +214,21 @@ synthetic motion case also produced the current frame only. These controls
 make a Rust binding-only explanation less likely, but do not establish a
 MetalFX runtime defect or demonstrate working dynamic interpolation. This
 feature remains unverified beyond static-frame output and input/binding checks.
+
+## Interpolator input contract verification — 2026-12-17
+
+The dynamic interpolation scenario now reads the created interpolator's
+input/output dimensions, pixel formats, and minimum texture-usage requirements,
+then checks the bound color, depth, motion, and output textures against those
+requirements. All of these checks pass on the M6 host. The frame still produces
+the same current-only moving-bar result, so this verifies configuration
+compatibility but does not change the interpolation result.
+
+The hardware-report ledger now recognizes this passing subcheck separately
+from the scenario's unresolved interpolation result. On source revision
+`e3d5337b10314960aa43c6c10bf967d105fb7a31` with all three changed files hashed in
+the report, 109 declarations were exercised in a passing scenario or passing
+subcheck, 14 remain tied to the partial interpolation operation, and 5,103
+remain unverified. The full M6 run still records 32 passed, 3 skipped, and 1
+partial scenario. Its artifact is
+`/Volumes/LexarSSD/Library/metal-rust-test-target/hardware-report-input-contract-2026-12-17.json`.

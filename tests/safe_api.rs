@@ -1837,6 +1837,20 @@ fn metal4fx_interpolator_motion_frame_readback() {
     let scaler_view = temporal_scaler.as_frame_interpolatable_scaler();
     desc.set_scaler(Some(&scaler_view)).unwrap();
     let fx = desc.new_frame_interpolator(&device, &compiler).unwrap();
+    assert_eq!(fx.input_width().unwrap(), 64);
+    assert_eq!(fx.input_height().unwrap(), 64);
+    assert_eq!(fx.output_width().unwrap(), 128);
+    assert_eq!(fx.output_height().unwrap(), 128);
+    assert_eq!(fx.color_texture_format().unwrap(), PixelFormat::RGBA8_UNORM);
+    assert_eq!(
+        fx.depth_texture_format().unwrap(),
+        PixelFormat::PixelFormatR32Float
+    );
+    assert_eq!(fx.motion_texture_format().unwrap(), PixelFormat::RG16_FLOAT);
+    assert_eq!(
+        fx.output_texture_format().unwrap(),
+        PixelFormat::RGBA8_UNORM
+    );
     fx.set_motion_vector_scale_x(2.0).unwrap();
     fx.set_motion_vector_scale_y(2.0).unwrap();
     fx.set_delta_time(1.0 / 60.0).unwrap();
@@ -1879,6 +1893,46 @@ fn metal4fx_interpolator_motion_frame_readback() {
     );
     let motion = make(PixelFormat::RG16_FLOAT, 64, 64, ResourceOptions::SHARED);
     let output = make(PixelFormat::RGBA8_UNORM, 128, 128, ResourceOptions::PRIVATE);
+    let assert_usage = |name: &str, texture: &metal_rust::Texture, required: TextureUsage| {
+        let actual = texture.usage().as_raw();
+        assert_eq!(
+            actual & required.as_raw(),
+            required.as_raw(),
+            "{name} texture usage {actual:#x} does not include MetalFX requirement {:#x}",
+            required.as_raw()
+        );
+    };
+    let color_usage = fx.color_texture_usage().unwrap();
+    let depth_usage = fx.depth_texture_usage().unwrap();
+    let motion_usage = fx.motion_texture_usage().unwrap();
+    let output_usage = fx.output_texture_usage().unwrap();
+    assert_usage("previous color", &previous, color_usage);
+    assert_usage("current color", &current, color_usage);
+    assert_usage("depth", &depth, depth_usage);
+    assert_usage("motion", &motion, motion_usage);
+    assert_usage("output", &output, output_usage);
+    assert_eq!((previous.width(), previous.height()), (128, 128));
+    assert_eq!((current.width(), current.height()), (128, 128));
+    assert_eq!((depth.width(), depth.height()), (64, 64));
+    assert_eq!((motion.width(), motion.height()), (64, 64));
+    assert_eq!((output.width(), output.height()), (128, 128));
+    assert_eq!(previous.pixel_format(), PixelFormat::RGBA8_UNORM);
+    assert_eq!(current.pixel_format(), PixelFormat::RGBA8_UNORM);
+    assert_eq!(depth.pixel_format(), PixelFormat::PixelFormatR32Float);
+    assert_eq!(motion.pixel_format(), PixelFormat::RG16_FLOAT);
+    assert_eq!(output.pixel_format(), PixelFormat::RGBA8_UNORM);
+    eprintln!(
+        "HARDWARE_PASS: MetalFX interpolator input/output dimensions, formats, and required texture usages match bound textures; required color/depth/motion/output={:#x}/{:#x}/{:#x}/{:#x}; actual previous/current/depth/motion/output={:#x}/{:#x}/{:#x}/{:#x}/{:#x}",
+        color_usage.as_raw(),
+        depth_usage.as_raw(),
+        motion_usage.as_raw(),
+        output_usage.as_raw(),
+        previous.usage().as_raw(),
+        current.usage().as_raw(),
+        depth.usage().as_raw(),
+        motion.usage().as_raw(),
+        output.usage().as_raw()
+    );
     previous_input
         .replace_region_2d(Region::new_2d(0, 0, 64, 64), 0, &moving_bar(20), 256)
         .unwrap();

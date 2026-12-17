@@ -62,6 +62,30 @@ EXERCISED = {
     'metal_fx::FrameInterpolatorBase::set_aspect_ratio': 'metal4fx_interpolator_motion_frame_readback',
     'metal_fx::FrameInterpolatorBase::set_output_texture': 'metal4fx_interpolator_motion_frame_readback',
     'metal_fx::FrameInterpolatorBase::set_should_reset_history': 'metal4fx_interpolator_motion_frame_readback',
+    'metal_fx::FrameInterpolatorDescriptor::set_input_width': 'metal4fx_interpolator_motion_frame_readback',
+    'metal_fx::FrameInterpolatorDescriptor::set_input_height': 'metal4fx_interpolator_motion_frame_readback',
+    'metal_fx::FrameInterpolatorDescriptor::set_output_width': 'metal4fx_interpolator_motion_frame_readback',
+    'metal_fx::FrameInterpolatorDescriptor::set_output_height': 'metal4fx_interpolator_motion_frame_readback',
+    'metal_fx::FrameInterpolatorDescriptor::set_color_texture_format': 'metal4fx_interpolator_motion_frame_readback',
+    'metal_fx::FrameInterpolatorDescriptor::set_depth_texture_format': 'metal4fx_interpolator_motion_frame_readback',
+    'metal_fx::FrameInterpolatorDescriptor::set_motion_texture_format': 'metal4fx_interpolator_motion_frame_readback',
+    'metal_fx::FrameInterpolatorDescriptor::set_output_texture_format': 'metal4fx_interpolator_motion_frame_readback',
+    'metal_fx::FrameInterpolatorBase::input_width': 'metal4fx_interpolator_motion_frame_readback',
+    'metal_fx::FrameInterpolatorBase::input_height': 'metal4fx_interpolator_motion_frame_readback',
+    'metal_fx::FrameInterpolatorBase::output_width': 'metal4fx_interpolator_motion_frame_readback',
+    'metal_fx::FrameInterpolatorBase::output_height': 'metal4fx_interpolator_motion_frame_readback',
+    'metal_fx::FrameInterpolatorBase::color_texture_format': 'metal4fx_interpolator_motion_frame_readback',
+    'metal_fx::FrameInterpolatorBase::depth_texture_format': 'metal4fx_interpolator_motion_frame_readback',
+    'metal_fx::FrameInterpolatorBase::motion_texture_format': 'metal4fx_interpolator_motion_frame_readback',
+    'metal_fx::FrameInterpolatorBase::output_texture_format': 'metal4fx_interpolator_motion_frame_readback',
+    'metal_fx::FrameInterpolatorBase::color_texture_usage': 'metal4fx_interpolator_motion_frame_readback',
+    'metal_fx::FrameInterpolatorBase::depth_texture_usage': 'metal4fx_interpolator_motion_frame_readback',
+    'metal_fx::FrameInterpolatorBase::motion_texture_usage': 'metal4fx_interpolator_motion_frame_readback',
+    'metal_fx::FrameInterpolatorBase::output_texture_usage': 'metal4fx_interpolator_motion_frame_readback',
+    'metal::Texture::width': 'metal4fx_interpolator_motion_frame_readback',
+    'metal::Texture::height': 'metal4fx_interpolator_motion_frame_readback',
+    'metal::Texture::pixel_format': 'metal4fx_interpolator_motion_frame_readback',
+    'metal::Texture::usage': 'metal4fx_interpolator_motion_frame_readback',
     'metal_fx::FrameInterpolatorDescriptor::scaler': 'metal4fx_interpolator_static_frames_readback',
     'metal_fx::FrameInterpolatorDescriptor::set_scaler': 'metal4fx_interpolator_static_frames_readback',
     'metal4_fx::TemporalDenoisedScaler::encode_to_command_buffer': 'metal4fx_denoised_constant_image_readback',
@@ -104,6 +128,40 @@ EXERCISED = {
     'quartz_core::Layer::set_display_sync_enabled': 'metal_layer_properties_round_trip',
     'quartz_core::Drawable': 'metal4_window_pixels_visible',
     'quartz_core::Drawable::texture': 'metal4_window_pixels_visible',
+}
+
+PARTIAL_SCENARIO_PASS_MARKERS = {
+    'metal4fx_interpolator_motion_frame_readback': (
+        'HARDWARE_PASS: MetalFX interpolator input/output dimensions, formats, '
+        'and required texture usages match bound textures'
+    ),
+}
+
+PARTIAL_SCENARIO_PASS_DECLARATIONS = {
+    'metal_fx::FrameInterpolatorDescriptor::set_input_width',
+    'metal_fx::FrameInterpolatorDescriptor::set_input_height',
+    'metal_fx::FrameInterpolatorDescriptor::set_output_width',
+    'metal_fx::FrameInterpolatorDescriptor::set_output_height',
+    'metal_fx::FrameInterpolatorDescriptor::set_color_texture_format',
+    'metal_fx::FrameInterpolatorDescriptor::set_depth_texture_format',
+    'metal_fx::FrameInterpolatorDescriptor::set_motion_texture_format',
+    'metal_fx::FrameInterpolatorDescriptor::set_output_texture_format',
+    'metal_fx::FrameInterpolatorBase::input_width',
+    'metal_fx::FrameInterpolatorBase::input_height',
+    'metal_fx::FrameInterpolatorBase::output_width',
+    'metal_fx::FrameInterpolatorBase::output_height',
+    'metal_fx::FrameInterpolatorBase::color_texture_format',
+    'metal_fx::FrameInterpolatorBase::depth_texture_format',
+    'metal_fx::FrameInterpolatorBase::motion_texture_format',
+    'metal_fx::FrameInterpolatorBase::output_texture_format',
+    'metal_fx::FrameInterpolatorBase::color_texture_usage',
+    'metal_fx::FrameInterpolatorBase::depth_texture_usage',
+    'metal_fx::FrameInterpolatorBase::motion_texture_usage',
+    'metal_fx::FrameInterpolatorBase::output_texture_usage',
+    'metal::Texture::width',
+    'metal::Texture::height',
+    'metal::Texture::pixel_format',
+    'metal::Texture::usage',
 }
 
 
@@ -263,10 +321,16 @@ def main():
     for declaration, mapping in mappings.items():
         test = EXERCISED.get(mapping['rust'])
         outcome = by_name.get(test) if test else None
+        subcheck_passed = bool(
+            outcome
+            and mapping['rust'] in PARTIAL_SCENARIO_PASS_DECLARATIONS
+            and PARTIAL_SCENARIO_PASS_MARKERS.get(test)
+            and PARTIAL_SCENARIO_PASS_MARKERS[test] in outcome['output']
+        )
         report['declarations'][declaration] = {
             'rust': mapping['rust'], 'test': test,
             # An exercised scenario is not an exhaustive proof of this API.
-            'status': ('exercised_in_scenario' if outcome and outcome['status'] == 'passed'
+            'status': ('exercised_in_scenario' if outcome and (outcome['status'] == 'passed' or subcheck_passed)
                        else outcome['status'] if outcome else 'not_verified'),
         }
     args.output.parent.mkdir(parents=True, exist_ok=True)
