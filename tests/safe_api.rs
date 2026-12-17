@@ -3845,6 +3845,152 @@ fn metal4_compute_texture_argument_table_readback() {
 }
 
 #[test]
+fn metal4_compute_gpu_generated_indirect_dispatch_readback() {
+    use metal_rust::metal::{ResidencyAllocation, ResidencySetDescriptor};
+    use metal_rust::metal4::{
+        ArgumentTableDescriptor, CompilerDescriptor, ComputePipelineDescriptor, LibraryDescriptor,
+        LibraryFunctionDescriptor,
+    };
+
+    let device = Device::system_default().expect("default Metal device");
+    let compiler = device
+        .new_mtl4_compiler(&CompilerDescriptor::new().unwrap())
+        .expect("Metal 4 compiler");
+    let library_desc = LibraryDescriptor::new().unwrap();
+    library_desc
+        .set_source(
+            "#include <metal_stdlib>\nusing namespace metal; \\
+             kernel void make_args(device uint *args [[buffer(0)]]) { \\
+                 args[0]=0xfeedu; args[1]=13; args[2]=1; args[3]=1; \\
+                 args[4]=4; args[5]=1; args[6]=1; \\
+             } \\
+             kernel void write_ids(device uint *out [[buffer(0)]], \\
+                 uint tid [[thread_position_in_grid]]) { out[tid]=tid+1; }",
+        )
+        .unwrap();
+    let library = compiler.new_library(&library_desc).unwrap();
+    let make_args_fn = LibraryFunctionDescriptor::new().unwrap();
+    make_args_fn.set_library(Some(&library)).unwrap();
+    make_args_fn.set_name("make_args").unwrap();
+    let write_ids_fn = LibraryFunctionDescriptor::new().unwrap();
+    write_ids_fn.set_library(Some(&library)).unwrap();
+    write_ids_fn.set_name("write_ids").unwrap();
+    let pipeline_for = |function: &LibraryFunctionDescriptor| {
+        let descriptor = ComputePipelineDescriptor::new().unwrap();
+        descriptor
+            .set_compute_function_descriptor(Some(&function.as_function_descriptor()))
+            .unwrap();
+        compiler
+            .new_compute_pipeline(&descriptor, None, None)
+            .unwrap()
+    };
+    let make_args_pipeline = pipeline_for(&make_args_fn);
+    let write_ids_pipeline = pipeline_for(&write_ids_fn);
+
+    // Offset four makes the exact 24-byte SDK argument structure end at byte 28.
+    let arguments = device.new_buffer(28, ResourceOptions::SHARED).unwrap();
+    let output = device.new_buffer(16 * 4, ResourceOptions::SHARED).unwrap();
+    output.write(0, &u32::MAX.to_ne_bytes().repeat(16)).unwrap();
+    let too_short = device.new_buffer(12, ResourceOptions::SHARED).unwrap();
+    let residency = device
+        .new_residency_set(&ResidencySetDescriptor::new().unwrap())
+        .unwrap();
+    residency
+        .add_allocations(&[
+            ResidencyAllocation::Buffer(&arguments),
+            ResidencyAllocation::Buffer(&output),
+        ])
+        .unwrap();
+    residency.commit().unwrap();
+    let producer_queue = device.new_mtl4_command_queue().unwrap();
+    let consumer_queue = device.new_mtl4_command_queue().unwrap();
+    producer_queue.add_residency_set(&residency).unwrap();
+    consumer_queue.add_residency_set(&residency).unwrap();
+    let mut table_desc = ArgumentTableDescriptor::new();
+    table_desc.set_max_buffer_bind_count(1).unwrap();
+    let args_table = device.new_mtl4_argument_table(&table_desc).unwrap();
+    args_table.set_buffer(&arguments, 0, 0).unwrap();
+    let output_table = device.new_mtl4_argument_table(&table_desc).unwrap();
+    output_table.set_buffer(&output, 0, 0).unwrap();
+    let event = device.new_event().unwrap();
+
+    let producer_allocator = device.new_mtl4_command_allocator().unwrap();
+    let mut producer = device
+        .new_mtl4_command_buffer()
+        .unwrap()
+        .begin(&producer_allocator, None)
+        .unwrap();
+    let producer_encoder = producer.compute_encoder().unwrap();
+    producer_encoder
+        .set_compute_pipeline_state(&make_args_pipeline)
+        .unwrap();
+    producer_encoder
+        .set_argument_table(Some(&args_table))
+        .unwrap();
+    producer_encoder
+        .dispatch_threads(Size::new(1, 1, 1), Size::new(1, 1, 1))
+        .unwrap();
+    producer_encoder.end().unwrap();
+    producer_queue
+        .submit(vec![producer.end().unwrap()], None)
+        .unwrap();
+    producer_queue.signal_event(&event, 1).unwrap();
+    consumer_queue.wait_for_event(&event, 1).unwrap();
+
+    let consumer_allocator = device.new_mtl4_command_allocator().unwrap();
+    let mut consumer = device
+        .new_mtl4_command_buffer()
+        .unwrap()
+        .begin(&consumer_allocator, None)
+        .unwrap();
+    let consumer_encoder = consumer.compute_encoder().unwrap();
+    consumer_encoder
+        .set_compute_pipeline_state(&write_ids_pipeline)
+        .unwrap();
+    consumer_encoder
+        .set_argument_table(Some(&output_table))
+        .unwrap();
+    assert_eq!(
+        consumer_encoder
+            .dispatch_threads_indirect(&too_short, 0)
+            .unwrap_err()
+            .kind(),
+        ErrorKind::InvalidArgument,
+        "12-byte range cannot hold MTLDispatchThreadsIndirectArguments"
+    );
+    consumer_encoder
+        .dispatch_threads_indirect(&arguments, 4)
+        .unwrap();
+    consumer_encoder.end().unwrap();
+    consumer_queue
+        .submit(vec![consumer.end().unwrap()], None)
+        .unwrap()
+        .wait()
+        .unwrap();
+
+    let words = output.read(0, 16 * 4).unwrap();
+    for index in 0..13 {
+        let offset = index * 4;
+        assert_eq!(
+            u32::from_ne_bytes(words[offset..offset + 4].try_into().unwrap()),
+            index as u32 + 1,
+            "GPU-generated dispatch output at thread {index}"
+        );
+    }
+    for index in 13..16 {
+        let offset = index * 4;
+        assert_eq!(
+            u32::from_ne_bytes(words[offset..offset + 4].try_into().unwrap()),
+            u32::MAX,
+            "indirect dispatch must not execute thread {index}"
+        );
+    }
+    eprintln!(
+        "HARDWARE_PASS: Metal 4 GPU-generated 24-byte indirect thread dispatch produced exactly 13 outputs; undersized 12-byte range rejected"
+    );
+}
+
+#[test]
 fn metal4_fence_orders_compute_encoder_blits() {
     use metal_rust::metal::{ResidencyAllocation, ResidencySetDescriptor, Stages};
     let device = Device::system_default().expect("default Metal device");

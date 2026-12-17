@@ -30,6 +30,7 @@ EXERCISED = {
     'metal4::RecordingComputeEncoder::set_argument_table': 'metal4_cross_queue_compute_to_indirect_render',
     'metal4::RecordingComputeEncoder::set_compute_pipeline_state': 'metal4_cross_queue_compute_to_indirect_render',
     'metal4::RecordingComputeEncoder::dispatch_threads': 'metal4_cross_queue_compute_to_indirect_render',
+    'metal4::RecordingComputeEncoder::dispatch_threads_indirect': 'metal4_compute_gpu_generated_indirect_dispatch_readback',
     'metal4::RecordingComputeEncoder::copy_buffer': 'metal4_compute_argument_table_and_event_handoff',
     'metal4::RecordingComputeEncoder::fill_buffer': 'metal4_fence_orders_compute_encoder_blits',
     'metal4::RecordingComputeEncoder::update_fence': 'metal4_compiler_render_triangle_readback',

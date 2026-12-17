@@ -586,3 +586,28 @@ screen pixels and the Metal 4 presented-time callback. Capture remains skipped
 because neither runtime destination is supported in this process; two
 CAMetalLayer unit tests remain skipped on libtest worker threads, with their
 equivalent paths exercised by the main-thread smoke.
+
+## Metal 4 GPU-generated indirect compute dispatch — 2026-12-17
+
+A follow-up audit of the SDK contract found a bounds-check defect in
+`RecordingComputeEncoder::dispatch_threads_indirect`: the FFI checked only 12
+bytes, but `MTLDispatchThreadsIndirectArguments` contains both
+`threadsPerGrid[3]` and `threadsPerThreadgroup[3]`, for 24 bytes total. The
+checked range now requires all 24 bytes and preserves four-byte alignment.
+
+The new M6 hardware scenario dispatches a producer kernel on one Metal 4 queue
+to write the indirect argument block at byte offset 4, signals an `MTLEvent`,
+and dispatches a consumer kernel on a second queue after waiting for that
+value. GPU readback confirms exactly 13 output elements were written and the
+remaining three sentinel values were untouched. A separate 12-byte buffer is
+rejected as `InvalidArgument` before calling Metal. Metal API Validation was
+enabled.
+
+Candidate report:
+`/Volumes/LexarSSD/Library/metal-rust-test-target/hardware-report-gpu-generated-indirect-dispatch-candidate-2026-12-17.json`.
+It records 37 passed, 3 explicitly skipped, and 1 partial scenario; 161
+declarations exercised, 14 partial, and 5,051 not verified. The existing
+interpolator partial remains unchanged. Window pixels and the Metal 4
+presented-time check passed. This report was generated from base revision
+`d1a10258aefa3cf8c5e101ce5caf2ed46e5175c5` with the three listed working tree
+changes.

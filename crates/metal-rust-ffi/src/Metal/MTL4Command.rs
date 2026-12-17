@@ -914,7 +914,9 @@ impl RecordingComputeEncoder<'_> {
         offset: usize,
     ) -> Result<(), Error> {
         let operation = "MTL4::ComputeCommandEncoder::dispatchThreads(indirect)";
-        let address = checked_buffer_address(buffer, offset, 12, 4, operation)?;
+        // MTLDispatchThreadsIndirectArguments contains both three-dimensional
+        // grid and threadgroup sizes (six uint32_t values).
+        let address = checked_buffer_address(buffer, offset, 24, 4, operation)?;
         require_selector(
             self.inner.as_inner(),
             sel!(dispatchThreadsWithIndirectBuffer:),
