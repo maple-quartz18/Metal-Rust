@@ -260,3 +260,26 @@ were exercised in a passing scenario, 14 remain associated with the partial
 dynamic interpolation path, and 5,102 remain unverified. Window pixel
 visibility and the Metal 4 presented-time check passed. Dynamic frame
 interpolation remains partial (`leading=0/10`, `trailing=10/10`).
+
+## Metal 4 depth-test verification — 2026-12-17
+
+Added a Metal 4 render-pass test with a `Depth32Float` attachment and a Less
+depth state with writes enabled. It draws a far red triangle, a nearer green
+triangle, then a middle-depth blue triangle over the same 4x4 target. Every
+readback pixel is green: the near draw replaced the far draw, and the later
+middle draw failed the depth comparison. This checks depth attachment setup,
+depth-state binding, comparison, depth writes, and resulting color output on
+the Apple M6 device.
+
+The installed macOS 27.3 SDK's `MTL4RenderPipelineDescriptor` has no
+`depthAttachmentPixelFormat` property; the test configures the MTL4 render-pass
+depth attachment and state directly. The legacy `MTLRenderPipelineDescriptor`
+property is not used to infer or emulate an MTL4 API.
+
+With Metal API Validation enabled, the full hardware report passed 33
+scenarios, skipped 3 with explicit runtime/thread reasons, and marked dynamic
+frame interpolation partial. The API ledger reports 123 declarations
+exercised, 14 associated with the partial interpolation path, and 5,089 not
+verified. Window pixels and the presented-time check passed. The report
+artifact is
+`/Volumes/LexarSSD/Library/metal-rust-test-target/hardware-report-depth-pr27-2026-12-17.json`.
