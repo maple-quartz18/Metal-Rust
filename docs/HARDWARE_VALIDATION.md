@@ -233,6 +233,25 @@ remain unverified. The full M6 run still records 32 passed, 3 skipped, and 1
 partial scenario. Its artifact is
 `/Volumes/LexarSSD/Library/metal-rust-test-target/hardware-report-input-contract-2026-12-17.json`.
 
+## Motion-vector coverage follow-up — 2026-12-17
+
+On the same M6/macOS 27.2.1 host, the interpolation scenario was extended to
+include the bright-pixel bounds and centroid for the middle output row. The
+result is `x=60..=99`, centroid `79.5`, exactly the verified current-frame bar;
+the expected midpoint span is `x=50..=89` after 2x scaling (input bar x=20..40
+moving to x=30..50). The interpolator still returns a readable current-only
+image.
+
+The SDK contract in `MTLFXFrameInterpolator.h` confirms that a vector of -10
+with scale 2 points a current-frame pixel back 20 output pixels to its prior
+location. Repeating the test with that vector across the full motion texture,
+instead of only over the moving object, produced the identical output bounds
+and centroid. This rules out motion-field spatial coverage as the cause in this
+synthetic test, but does not prove a MetalFX implementation defect. The next
+useful comparison is an Apple sample or a renderer-generated color/depth/motion
+set with matching camera transforms and jitter, rather than further guessing
+at vector values.
+
 After PR #23 merged, the same suite was rerun from clean main at
 `c03a337295f645a3b192abdbb03081c98622db0f`. The post-merge artifact is
 `/Volumes/LexarSSD/Library/metal-rust-test-target/hardware-report-main-after-pr23-2026-12-17.json`.

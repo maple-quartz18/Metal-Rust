@@ -2123,8 +2123,19 @@ fn metal4fx_interpolator_motion_frame_readback() {
 
     let pixels = buffer.read(0, 65536).unwrap();
     let bright_at = |x: usize| pixels[(64 * 128 + x) * 4] > 128;
+    let bright_x: Vec<usize> = (0..128).filter(|x| bright_at(*x)).collect();
     let intermediate_leading_pixels = (50..60).filter(|x| bright_at(*x)).count();
     let current_only_pixels = (90..100).filter(|x| bright_at(*x)).count();
+    let row_bounds = bright_x
+        .first()
+        .zip(bright_x.last())
+        .map(|(first, last)| format!("{first}..={last}"))
+        .unwrap_or_else(|| "empty".to_owned());
+    let row_centroid = if bright_x.is_empty() {
+        None
+    } else {
+        Some(bright_x.iter().sum::<usize>() as f64 / bright_x.len() as f64)
+    };
     let visible_pixels = pixels
         .as_chunks::<4>()
         .0
@@ -2134,11 +2145,11 @@ fn metal4fx_interpolator_motion_frame_readback() {
     assert!(visible_pixels > 100, "interpolator output is blank");
     if intermediate_leading_pixels < 5 || current_only_pixels > 5 {
         eprintln!(
-            "HARDWARE_PARTIAL: moving-bar interpolation was not observable at the expected midpoint; leading={intermediate_leading_pixels}/10 trailing={current_only_pixels}/10"
+            "HARDWARE_PARTIAL: moving-bar interpolation was not observable at the expected midpoint; leading={intermediate_leading_pixels}/10 trailing={current_only_pixels}/10 row_bounds={row_bounds} row_centroid={row_centroid:?}"
         );
     } else {
         eprintln!(
-            "HARDWARE_PASS: moving-bar midpoint detected; leading={intermediate_leading_pixels}/10 trailing={current_only_pixels}/10"
+            "HARDWARE_PASS: moving-bar midpoint detected; leading={intermediate_leading_pixels}/10 trailing={current_only_pixels}/10 row_bounds={row_bounds} row_centroid={row_centroid:?}"
         );
     }
 }
