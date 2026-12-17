@@ -2573,13 +2573,27 @@ fn metal4_compiler_render_triangle_readback() {
         .new_mtl4_compiler(&CompilerDescriptor::new().unwrap())
         .expect("Metal 4 compiler");
     let library_desc = LibraryDescriptor::new().unwrap();
-    library_desc.set_source("#include <metal_stdlib>\nusing namespace metal; vertex float4 vertex_main(uint i [[vertex_id]]) { constexpr float2 p[] = { float2(-1,-1), float2(3,-1), float2(-1,3) }; return float4(p[i],0,1); } fragment float4 fragment_main() { return float4(0,1,0,1); } fragment float4 fragment_indexed() { return float4(1,0,0,1); }").unwrap();
+    library_desc
+        .set_source(
+            "#include <metal_stdlib>\n\
+             using namespace metal;\n\
+             struct VertexOut { float4 position [[position]]; uint viewport [[viewport_array_index]]; };\n\
+             constant float2 positions[] = { float2(-1,-1), float2(3,-1), float2(-1,3) };\n\
+             vertex VertexOut vertex_view0(uint i [[vertex_id]]) { VertexOut o; o.position = float4(positions[i],0,1); o.viewport = 0; return o; }\n\
+             vertex VertexOut vertex_view1(uint i [[vertex_id]]) { VertexOut o; o.position = float4(positions[i],0,1); o.viewport = 1; return o; }\n\
+             fragment float4 fragment_main() { return float4(0,1,0,1); }\n\
+             fragment float4 fragment_indexed() { return float4(1,0,0,1); }",
+        )
+        .unwrap();
     let library = compiler
         .new_library(&library_desc)
         .expect("Metal 4 library compilation");
     let vertex = LibraryFunctionDescriptor::new().unwrap();
     vertex.set_library(Some(&library)).unwrap();
-    vertex.set_name("vertex_main").unwrap();
+    vertex.set_name("vertex_view0").unwrap();
+    let indexed_vertex = LibraryFunctionDescriptor::new().unwrap();
+    indexed_vertex.set_library(Some(&library)).unwrap();
+    indexed_vertex.set_name("vertex_view1").unwrap();
     let fragment = LibraryFunctionDescriptor::new().unwrap();
     fragment.set_library(Some(&library)).unwrap();
     fragment.set_name("fragment_main").unwrap();
@@ -2602,6 +2616,8 @@ fn metal4_compiler_render_triangle_readback() {
     let pipeline = compiler
         .new_render_pipeline(RenderPipelineBuildDescriptor::Render(&desc), None, None)
         .expect("Metal 4 render pipeline");
+    desc.set_vertex_function_descriptor(Some(&indexed_vertex.as_function_descriptor()))
+        .unwrap();
     desc.set_fragment_function_descriptor(Some(&indexed_fragment.as_function_descriptor()))
         .unwrap();
     let indexed_pipeline = compiler
@@ -2646,27 +2662,29 @@ fn metal4_compiler_render_triangle_readback() {
         .unwrap();
     let enc = cmd.render_encoder(&pass, None).unwrap();
     enc.set_render_pipeline_state(&pipeline).unwrap();
-    enc.set_viewport(metal_rust::Viewport::new(0.0, 0.0, 2.0, 4.0, 0.0, 1.0))
-        .unwrap();
+    enc.set_viewports(&[
+        metal_rust::Viewport::new(0.0, 0.0, 2.0, 4.0, 0.0, 1.0),
+        metal_rust::Viewport::new(2.0, 0.0, 2.0, 4.0, 0.0, 1.0),
+    ])
+    .unwrap();
+    enc.set_scissor_rects(&[
+        metal_rust::metal::ScissorRect {
+            x: 0,
+            y: 0,
+            width: 1,
+            height: 4,
+        },
+        metal_rust::metal::ScissorRect {
+            x: 3,
+            y: 0,
+            width: 1,
+            height: 4,
+        },
+    ])
+    .unwrap();
     enc.draw_primitives(metal_rust::PrimitiveType::Triangle, 0, 3)
         .unwrap();
     enc.set_render_pipeline_state(&indexed_pipeline).unwrap();
-    enc.set_viewport(metal_rust::Viewport::new(2.0, 0.0, 2.0, 4.0, 0.0, 1.0))
-        .unwrap();
-    enc.set_scissor_rect(metal_rust::metal::ScissorRect {
-        x: 2,
-        y: 0,
-        width: 1,
-        height: 4,
-    })
-    .unwrap();
-    enc.set_scissor_rects(&[metal_rust::metal::ScissorRect {
-        x: 2,
-        y: 0,
-        width: 1,
-        height: 4,
-    }])
-    .unwrap();
     enc.draw_indexed_primitives(
         metal_rust::PrimitiveType::Triangle,
         3,
@@ -2719,9 +2737,9 @@ fn metal4_compiler_render_triangle_readback() {
         .enumerate()
     {
         let x = index % 4;
-        let expected = if x < 2 {
+        let expected = if x == 0 {
             [0, 255, 0, 255]
-        } else if x == 2 {
+        } else if x == 3 {
             [255, 0, 0, 255]
         } else {
             [0, 0, 0, 255]

@@ -350,3 +350,22 @@ exercised, 14 partial, and 5,058 not verified. Both MTL4 scissor declarations
 are marked exercised. This verifies a one-entry array at viewport index zero;
 multiple viewport-index selection and the legacy encoder scissor methods remain
 unverified.
+
+## Metal 4 viewport/scissor array index selection — 2026-12-17
+
+Extended the render test to emit `[[viewport_array_index]]` values 0 and 1
+from separate vertex functions. It supplies two half-width viewports and two
+scissor rectangles, with index 0 drawing green only in column 0 and index 1
+red only in column 3. Readback confirms columns 1 and 2 remain at the black
+clear color. This verifies that MTL4 selects both arrays using the vertex
+shader's viewport index and that the safe slice APIs pass both entries to the
+GPU. Metal API Validation was enabled on Apple M6.
+
+The full candidate report is
+`/Volumes/LexarSSD/Library/metal-rust-test-target/hardware-report-viewport-scissor-index-candidate-2026-12-17.json`.
+It records 35 passed, 3 skipped, and 1 partial; 153 declarations exercised,
+14 partial, and 5,059 not verified. Window pixels and presented-time checks
+passed. The test covers ordinary viewport index selection without vertex
+amplification; vertex amplification mapping and legacy encoder viewport/scissor
+methods remain unverified. In this current scenario the MTL4 single viewport
+and single scissor setters are also not exercised.
