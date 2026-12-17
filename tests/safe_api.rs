@@ -1233,6 +1233,115 @@ fn metalfx_spatial_constant_image_readback() {
 }
 
 #[test]
+fn metalfx_temporal_constant_image_readback() {
+    let device = Device::system_default().expect("default Metal device");
+    let descriptor = match TemporalScalerDescriptor::new() {
+        Ok(value) => value,
+        Err(error) if error.kind() == ErrorKind::Unsupported => {
+            skipped(&error);
+            return;
+        }
+        Err(error) => panic!("MetalFX temporal descriptor: {error}"),
+    };
+    if !descriptor.supports_device(&device) {
+        skipped("temporal scaler unsupported on this device");
+        return;
+    }
+    descriptor
+        .configure(
+            PixelFormat::RGBA8_UNORM,
+            PixelFormat::PixelFormatR32Float,
+            PixelFormat::RG16_FLOAT,
+            PixelFormat::RGBA8_UNORM,
+            64,
+            64,
+            128,
+            128,
+        )
+        .unwrap();
+    let scaler = descriptor.new_scaler(&device).unwrap();
+    let usage = TextureUsage::SHADER_READ
+        .union(TextureUsage::SHADER_WRITE)
+        .union(TextureUsage::RENDER_TARGET);
+    let make = |format, width, height, storage| {
+        device
+            .new_texture(&TextureDescriptor::new_2d(format, width, height, storage, usage).unwrap())
+            .unwrap()
+    };
+    let color = make(PixelFormat::RGBA8_UNORM, 64, 64, ResourceOptions::SHARED);
+    let depth = make(
+        PixelFormat::PixelFormatR32Float,
+        64,
+        64,
+        ResourceOptions::SHARED,
+    );
+    let motion = make(PixelFormat::RG16_FLOAT, 64, 64, ResourceOptions::SHARED);
+    let output = make(PixelFormat::RGBA8_UNORM, 128, 128, ResourceOptions::PRIVATE);
+    color
+        .replace_region_2d(
+            Region::new_2d(0, 0, 64, 64),
+            0,
+            &[64_u8, 128, 192, 255].repeat(64 * 64),
+            256,
+        )
+        .unwrap();
+    depth
+        .replace_region_2d(
+            Region::new_2d(0, 0, 64, 64),
+            0,
+            &0.5_f32.to_ne_bytes().repeat(64 * 64),
+            256,
+        )
+        .unwrap();
+    motion
+        .replace_region_2d(
+            Region::new_2d(0, 0, 64, 64),
+            0,
+            &vec![0_u8; 64 * 64 * 4],
+            256,
+        )
+        .unwrap();
+    scaler
+        .set_textures(Some(&color), Some(&depth), Some(&motion), Some(&output))
+        .unwrap();
+    scaler.set_input_content_size(64, 64).unwrap();
+    scaler.set_depth_reversed(true);
+    let (assigned_color, assigned_depth, assigned_motion, assigned_output) = scaler.textures();
+    assert!(assigned_color.is_some() && assigned_depth.is_some());
+    assert!(assigned_motion.is_some() && assigned_output.is_some());
+
+    let queue = device.new_command_queue(None).unwrap();
+    let mut first_frame = queue.command_buffer().unwrap();
+    scaler.encode(&mut first_frame);
+    first_frame.commit().wait().unwrap();
+    let mut commands = queue.command_buffer().unwrap();
+    let readback = {
+        let blit = commands.blit_encoder().unwrap();
+        let readback = blit
+            .read_texture(&output, Region::new_2d(0, 0, 128, 128))
+            .unwrap();
+        blit.end_encoding();
+        readback
+    };
+    let image = commands
+        .commit()
+        .wait()
+        .unwrap()
+        .resolve_texture(readback)
+        .unwrap();
+    let offset = 64 * image.bytes_per_row + 64 * 4;
+    for (actual, expected) in image.bytes[offset..offset + 4]
+        .iter()
+        .zip([64_u8, 128, 192, 255])
+    {
+        assert!(
+            actual.abs_diff(expected) <= 25,
+            "temporal scaler pixel {actual} differs from {expected}"
+        );
+    }
+}
+
+#[test]
 fn metal4_compute_argument_table_and_event_handoff() {
     use metal_rust::metal::{ResidencyAllocation, ResidencySetDescriptor};
     use metal_rust::metal4::ArgumentTableDescriptor;
