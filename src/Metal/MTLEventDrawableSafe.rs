@@ -100,6 +100,13 @@ impl SharedEventListener {
 }
 
 impl SharedEvent {
+    /// Transfers this owner to the audited FFI boundary for native interop.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn into_ffi(self) -> metal_rust_ffi::__private::objects::metal::SharedEvent {
+        self.inner
+    }
+
     /// Returns a retained `MTLEvent` view of this shared event for Metal 4 queue operations.
     #[must_use]
     pub fn as_event(&self) -> Event {
