@@ -276,6 +276,16 @@ impl Texture {
         Self { inner }
     }
 
+    /// Wraps an owned texture imported through the audited FFI boundary.
+    ///
+    /// This preserves the retained native object and its thread-bound contract.
+    /// It does not synchronize GPU access or transfer the texture to another
+    /// device.
+    #[must_use]
+    pub const fn from_ffi_texture(inner: metal_rust_ffi::Texture) -> Self {
+        Self { inner }
+    }
+
     /// Returns the texture width.
     #[must_use]
     pub fn width(&self) -> usize {
