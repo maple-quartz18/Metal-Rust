@@ -177,6 +177,17 @@ pub struct Drawable {
 }
 
 impl Drawable {
+    /// Wraps an owned drawable from the audited FFI boundary.
+    ///
+    /// This preserves the drawable's retained ownership and thread-bound
+    /// contract. The caller remains responsible for coordinating GPU use and
+    /// presenting each frame only once.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn from_ffi_drawable(inner: metal_rust_ffi::Drawable) -> Self {
+        Self { inner }
+    }
+
     /// Returns the drawable's texture.
     #[must_use]
     pub fn texture(&self) -> Texture {

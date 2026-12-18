@@ -242,6 +242,20 @@ impl Drawable {
         }
     }
 
+    /// Wraps an owned drawable as a frame-bound Metal 4 presentation token.
+    ///
+    /// # Safety
+    ///
+    /// The drawable must be the live drawable acquired for the current frame
+    /// from its `CAMetalLayer`. Keep the wrapper on the acquiring thread and
+    /// coordinate presentation so the drawable is presented at most once.
+    #[must_use]
+    pub unsafe fn from_retained_cametal_drawable(
+        inner: Retained<ProtocolObject<dyn CAMetalDrawable>>,
+    ) -> Self {
+        Self::new(inner)
+    }
+
     /// Returns a borrowed reference to the underlying Core Animation Metal drawable.
     ///
     /// This escape hatch exposes the Objective-C presentation methods and is

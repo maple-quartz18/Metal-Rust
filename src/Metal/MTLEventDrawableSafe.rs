@@ -1,6 +1,6 @@
 //! Safe facade for Metal event notifications and drawable presentation.
 
-use super::{Drawable, SharedEvent, SharedEventHandle, SharedEventListener};
+use super::{Drawable, Event, SharedEvent, SharedEventHandle, SharedEventListener};
 use crate::Error;
 use crate::quartz_core::Drawable as LayerDrawable;
 use std::time::Duration;
@@ -100,6 +100,12 @@ impl SharedEventListener {
 }
 
 impl SharedEvent {
+    /// Returns a retained `MTLEvent` view of this shared event for Metal 4 queue operations.
+    #[must_use]
+    pub fn as_event(&self) -> Event {
+        Event::from_ffi(self.inner.as_event())
+    }
+
     /// Creates an owned handle suitable for sharing this event.
     pub fn new_shared_event_handle(&self) -> Result<SharedEventHandle, Error> {
         self.inner
