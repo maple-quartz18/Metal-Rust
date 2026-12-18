@@ -89,6 +89,20 @@ pub struct CommandQueue {
 }
 
 impl CommandQueue {
+    /// Reconstructs a safe facade from its audited FFI queue owner.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn from_ffi_queue(inner: metal_rust_ffi::Metal4CommandQueue) -> Self {
+        Self { inner }
+    }
+
+    /// Transfers this queue owner to the audited FFI boundary.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn into_ffi(self) -> metal_rust_ffi::Metal4CommandQueue {
+        self.inner
+    }
+
     pub(crate) const fn from_ffi(inner: metal_rust_ffi::Metal4CommandQueue) -> Self {
         Self { inner }
     }

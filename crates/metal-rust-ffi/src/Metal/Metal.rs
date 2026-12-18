@@ -71,6 +71,7 @@ mod mtl_types;
 #[path = "MTLVertexStageDescriptorsSafe.rs"]
 mod mtl_vertex_stage_descriptors_safe;
 
+pub use generated_object_types::metal::{Event, SharedEvent};
 pub use mtl_acceleration_structure_safe::{
     ACCELERATION_STRUCTURE_SAMPLE_ATTACHMENT_CAPACITY, AccelerationStructureBuildDescriptor,
     AccelerationStructureEncoder, AccelerationStructureGeometry, AccelerationStructureResource,

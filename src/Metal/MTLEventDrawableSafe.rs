@@ -146,3 +146,12 @@ impl SharedEvent {
             .map_err(Error::from_ffi)
     }
 }
+
+impl Event {
+    /// Reconstructs the safe facade from an event retained by the audited FFI boundary.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn from_ffi_event(inner: metal_rust_ffi::__private::objects::metal::Event) -> Self {
+        Self { inner }
+    }
+}

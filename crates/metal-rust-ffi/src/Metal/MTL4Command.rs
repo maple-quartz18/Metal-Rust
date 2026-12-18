@@ -12,10 +12,11 @@ use objc2::runtime::{AnyObject, ProtocolObject, Sel};
 use objc2::{msg_send, sel};
 use objc2_foundation::{NSRange, NSString};
 use objc2_metal::{
-    MTL4BufferRange, MTL4CopySparseBufferMappingOperation, MTL4CopySparseTextureMappingOperation,
-    MTL4UpdateSparseBufferMappingOperation, MTL4UpdateSparseTextureMappingOperation, MTLBlitOption,
-    MTLBuffer, MTLDevice, MTLDrawable, MTLIndexType, MTLScissorRect, MTLSize,
-    MTLSparseTextureMappingMode, MTLVertexAmplificationViewMapping, MTLViewport,
+    MTL4BufferRange, MTL4CommandQueue, MTL4CopySparseBufferMappingOperation,
+    MTL4CopySparseTextureMappingOperation, MTL4UpdateSparseBufferMappingOperation,
+    MTL4UpdateSparseTextureMappingOperation, MTLBlitOption, MTLBuffer, MTLDevice, MTLDrawable,
+    MTLIndexType, MTLScissorRect, MTLSize, MTLSparseTextureMappingMode,
+    MTLVertexAmplificationViewMapping, MTLViewport,
 };
 
 use super::generated_object_types::{metal, metal4, metal4_fx};
@@ -2659,6 +2660,40 @@ impl Metal4CommandQueue {
     #[allow(dead_code)]
     pub(crate) const fn as_generated(&self) -> &metal4::CommandQueue {
         &self.inner
+    }
+
+    /// Reconstructs the audited owner for a retained native Metal 4 queue.
+    ///
+    /// # Safety
+    ///
+    /// `inner` must be a live `MTL4CommandQueue` created for the device and
+    /// thread on which the caller will use this wrapper.
+    pub unsafe fn from_retained_mtl4_command_queue(
+        inner: Retained<ProtocolObject<dyn MTL4CommandQueue>>,
+    ) -> Self {
+        // SAFETY: the typed retained protocol object has MTL4CommandQueue
+        // identity; type erasure preserves the same retained Objective-C owner.
+        let inner = unsafe { Retained::cast_unchecked(inner) };
+        Self {
+            inner: metal4::CommandQueue::from_inner(inner),
+        }
+    }
+
+    /// Borrows the native queue for the audited HAL interoperability boundary.
+    #[doc(hidden)]
+    #[must_use]
+    ///
+    /// # Safety
+    ///
+    /// The returned borrow is valid only while `self` remains alive, and the
+    /// caller must preserve the queue's device and synchronization contracts.
+    pub unsafe fn as_mtl4_command_queue(&self) -> &ProtocolObject<dyn MTL4CommandQueue> {
+        // SAFETY: this wrapper can only be created from an MTL4 queue factory
+        // or the typed retained importer above.
+        unsafe {
+            &*std::ptr::from_ref(self.inner.as_inner())
+                .cast::<ProtocolObject<dyn MTL4CommandQueue>>()
+        }
     }
     /// Returns the owning device.
     pub fn device(&self) -> Result<crate::Device, Error> {

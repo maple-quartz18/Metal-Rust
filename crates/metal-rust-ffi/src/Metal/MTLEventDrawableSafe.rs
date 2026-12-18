@@ -26,6 +26,21 @@ fn responds_to(object: &AnyObject, selector: Sel) -> bool {
 }
 
 impl SharedEvent {
+    /// Reconstructs the audited owner for a retained native shared event.
+    ///
+    /// # Safety
+    ///
+    /// `inner` must be a live `MTLSharedEvent`; the caller must preserve its
+    /// device and thread contracts.
+    pub unsafe fn from_retained_mtl_shared_event(
+        inner: Retained<ProtocolObject<dyn MTLSharedEvent>>,
+    ) -> Self {
+        // SAFETY: the typed retained protocol object has MTLSharedEvent
+        // identity; type erasure preserves the same retained Objective-C owner.
+        let inner = unsafe { Retained::cast_unchecked(inner) };
+        Self::from_inner(inner)
+    }
+
     /// Borrows the retained shared event for HAL queue synchronization.
     #[doc(hidden)]
     #[must_use]

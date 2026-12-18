@@ -118,6 +118,22 @@ AUDITED_FFI_UNSAFE_METHODS: dict[tuple[str, str], tuple[str, str]] = {
         "Metal/MTLEventDrawableSafe.rs",
         "pubunsafefnas_mtl_shared_event(&self)->&ProtocolObject<dynMTLSharedEvent>{",
     ),
+    ("SharedEvent", "from_retained_mtl_shared_event"): (
+        "Metal/MTLEventDrawableSafe.rs",
+        "pubunsafefnfrom_retained_mtl_shared_event(inner:Retained<ProtocolObject<dynMTLSharedEvent>>,)->Self{",
+    ),
+    ("SharedEvent", "from_retained_mtl_shared_event"): (
+        "Metal/MTLEventDrawableSafe.rs",
+        "pubunsafefnfrom_retained_mtl_shared_event(inner:Retained<ProtocolObject<dynMTLSharedEvent>>,)->Self{",
+    ),
+    ("Metal4CommandQueue", "from_retained_mtl4_command_queue"): (
+        "Metal/MTL4Command.rs",
+        "pubunsafefnfrom_retained_mtl4_command_queue(inner:Retained<ProtocolObject<dynMTL4CommandQueue>>,)->Self{",
+    ),
+    ("Metal4CommandQueue", "as_mtl4_command_queue"): (
+        "Metal/MTL4Command.rs",
+        "pubunsafefnas_mtl4_command_queue(&self)->&ProtocolObject<dynMTL4CommandQueue>{",
+    ),
 }
 
 

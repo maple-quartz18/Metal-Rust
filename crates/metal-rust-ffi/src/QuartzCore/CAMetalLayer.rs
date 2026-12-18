@@ -247,7 +247,7 @@ impl Drawable {
     /// # Safety
     ///
     /// The drawable must be the live drawable acquired for the current frame
-    /// from its `CAMetalLayer`. Keep the wrapper on the acquiring thread and
+    /// from its `CAMetalLayer`. Keep the wrapper on the thread where it is constructed and
     /// coordinate presentation so the drawable is presented at most once.
     #[must_use]
     pub unsafe fn from_retained_cametal_drawable(
