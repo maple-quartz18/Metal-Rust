@@ -94,6 +94,10 @@ SEND_SYNC_IMPL_ALLOWLIST: dict[tuple[str, str], tuple[str, str]] = {}
 # Keep each entry tied to an exact source path, Rust signature, and `# Safety`
 # contract. The safe facade must never re-export these methods.
 AUDITED_FFI_UNSAFE_METHODS: dict[tuple[str, str], tuple[str, str]] = {
+    ("Device", "from_mtl_device"): (
+        "Metal/MTLDevice.rs",
+        "pubunsafefnfrom_mtl_device(device:&ProtocolObject<dynMTLDevice>)->Self{",
+    ),
     ("Device", "as_mtl_device"): (
         "Metal/MTLDevice.rs",
         "pubunsafefnas_mtl_device(&self)->&ProtocolObject<dynMTLDevice>{",
