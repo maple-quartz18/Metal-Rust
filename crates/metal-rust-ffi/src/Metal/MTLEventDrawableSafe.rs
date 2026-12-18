@@ -9,6 +9,7 @@ use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, ProtocolObject, Sel};
 use objc2::{msg_send, sel};
+use objc2_metal::MTLSharedEvent;
 use objc2_quartz_core::CAMetalDrawable;
 use std::marker::PhantomData;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -22,6 +23,25 @@ fn responds_to(object: &AnyObject, selector: Sel) -> bool {
     // SAFETY: every Objective-C object implements `respondsToSelector:` and
     // both arguments use their runtime-declared ABI representations.
     unsafe { msg_send![object, respondsToSelector: selector] }
+}
+
+impl SharedEvent {
+    /// Borrows the retained shared event for HAL queue synchronization.
+    #[doc(hidden)]
+    #[must_use]
+    ///
+    /// # Safety
+    ///
+    /// The returned Objective-C reference is valid only while `self` remains
+    /// alive and the caller stays within the event's Metal thread contract.
+    pub unsafe fn as_mtl_shared_event(&self) -> &ProtocolObject<dyn MTLSharedEvent> {
+        // SAFETY: `SharedEvent` can only be constructed from Metal's retained
+        // MTLSharedEvent factory results or an MTLSharedEvent handle. The
+        // generated opaque wrapper preserves that same Objective-C object.
+        unsafe {
+            &*std::ptr::from_ref(self.as_inner()).cast::<ProtocolObject<dyn MTLSharedEvent>>()
+        }
+    }
 }
 
 fn checked_seconds(value: f64, description: &str) -> Result<f64, Error> {

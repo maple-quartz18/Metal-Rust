@@ -114,6 +114,10 @@ AUDITED_FFI_UNSAFE_METHODS: dict[tuple[str, str], tuple[str, str]] = {
         "QuartzCore/CAMetalLayer.rs",
         "pubunsafefnfrom_retained_cametal_drawable(inner:Retained<ProtocolObject<dynCAMetalDrawable>>,)->Self{",
     ),
+    ("SharedEvent", "as_mtl_shared_event"): (
+        "Metal/MTLEventDrawableSafe.rs",
+        "pubunsafefnas_mtl_shared_event(&self)->&ProtocolObject<dynMTLSharedEvent>{",
+    ),
 }
 
 
