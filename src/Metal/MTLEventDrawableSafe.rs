@@ -100,6 +100,13 @@ impl SharedEventListener {
 }
 
 impl SharedEvent {
+    /// Transfers this owner to the audited FFI boundary for native interop.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn into_ffi(self) -> metal_rust_ffi::__private::objects::metal::SharedEvent {
+        self.inner
+    }
+
     /// Creates an owned handle suitable for sharing this event.
     pub fn new_shared_event_handle(&self) -> Result<SharedEventHandle, Error> {
         self.inner
