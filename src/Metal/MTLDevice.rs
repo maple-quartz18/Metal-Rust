@@ -30,6 +30,15 @@ impl Device {
         &self.inner
     }
 
+    /// Wraps an already-owned Metal-Rust FFI device in the safe facade.
+    ///
+    /// This preserves the FFI handle's ownership and thread-bound contract. It does not expose a
+    /// native pointer or change the device's GPU synchronization requirements.
+    #[must_use]
+    pub const fn from_ffi_device(inner: metal_rust_ffi::Device) -> Self {
+        Self { inner }
+    }
+
     /// Returns the preferred system Metal device, if one is available.
     #[must_use]
     pub fn system_default() -> Option<Self> {
