@@ -587,7 +587,7 @@ impl AvailableCommandBuffer {
             submission_id: self.submission_id,
             active_encoder: false,
             allocator: allocator.clone(),
-            retained_resources: Vec::new(),
+            retained_resources: std::cell::RefCell::new(Vec::new()),
             _thread_bound: crate::ThreadBound::new(),
         })
     }
@@ -620,16 +620,16 @@ pub struct RecordingCommandBuffer {
     submission_id: u64,
     active_encoder: bool,
     allocator: metal4::CommandAllocator,
-    retained_resources: Vec<Retained<AnyObject>>,
+    retained_resources: std::cell::RefCell<Vec<Retained<AnyObject>>>,
     _thread_bound: crate::ThreadBound,
 }
 
 impl RecordingCommandBuffer {
-    fn retain_object(&mut self, object: &AnyObject) {
+    fn retain_object(&self, object: &AnyObject) {
         // SAFETY: a live Objective-C reference is retained for this submission.
         let retained = unsafe { Retained::retain(std::ptr::from_ref(object).cast_mut()) }
             .expect("a valid Objective-C reference is non-null");
-        self.retained_resources.push(retained);
+        self.retained_resources.borrow_mut().push(retained);
     }
 
     /// Retains a buffer until the GPU completes this submission. Residency and
@@ -777,12 +777,18 @@ impl RecordingCommandBuffer {
 
     /// Makes one residency set available to this recording.
     pub fn use_residency_set(&self, set: &metal::ResidencySet) -> Result<(), Error> {
-        self.inner.use_residency_set(set)
+        self.inner.use_residency_set(set)?;
+        self.retain_object(set.as_inner());
+        Ok(())
     }
 
     /// Makes a non-empty residency-set slice available to this recording.
     pub fn use_residency_sets(&self, sets: &[&metal::ResidencySet]) -> Result<(), Error> {
-        self.inner.use_residency_sets(sets)
+        self.inner.use_residency_sets(sets)?;
+        for set in sets {
+            self.retain_object(set.as_inner());
+        }
+        Ok(())
     }
 
     /// Pushes a command-buffer debug group.
@@ -882,7 +888,7 @@ impl RecordingCommandBuffer {
             inner: self.inner,
             submission_id: self.submission_id,
             allocator: self.allocator,
-            retained_resources: self.retained_resources,
+            retained_resources: self.retained_resources.into_inner(),
             _thread_bound: crate::ThreadBound::new(),
         })
     }
@@ -935,6 +941,7 @@ impl RecordingComputeEncoder<'_> {
         unsafe {
             msg_send![self.inner.as_inner(), dispatchThreadgroupsWithIndirectBuffer: address, threadsPerThreadgroup: threads]
         }
+        self.recording.retain_object(buffer.as_any_object());
         Ok(())
     }
 
@@ -955,6 +962,7 @@ impl RecordingComputeEncoder<'_> {
         )?;
         // SAFETY: The checked address is derived from a retained MTLBuffer.
         unsafe { msg_send![self.inner.as_inner(), dispatchThreadsWithIndirectBuffer: address] }
+        self.recording.retain_object(buffer.as_any_object());
         Ok(())
     }
 
@@ -1018,6 +1026,7 @@ impl RecordingComputeEncoder<'_> {
         unsafe {
             msg_send![self.inner.as_inner(), fillBuffer: buffer.as_any_object(), range: range, value: value]
         }
+        self.recording.retain_object(buffer.as_any_object());
         Ok(())
     }
 
@@ -1046,6 +1055,8 @@ impl RecordingComputeEncoder<'_> {
         unsafe {
             msg_send![self.inner.as_inner(), copyFromBuffer: source.as_any_object(), sourceOffset: source_range.location, toBuffer: destination.as_any_object(), destinationOffset: destination_offset, size: source_range.length]
         }
+        self.recording.retain_object(source.as_any_object());
+        self.recording.retain_object(destination.as_any_object());
         Ok(())
     }
 
@@ -1061,6 +1072,7 @@ impl RecordingComputeEncoder<'_> {
         unsafe {
             msg_send![self.inner.as_inner(), generateMipmapsForTexture: texture.as_any_object()]
         }
+        self.recording.retain_object(texture.as_any_object());
         Ok(())
     }
 
@@ -1080,6 +1092,8 @@ impl RecordingComputeEncoder<'_> {
         unsafe {
             msg_send![self.inner.as_inner(), copyFromTexture: source.as_any_object(), toTexture: destination.as_any_object()]
         }
+        self.recording.retain_object(source.as_any_object());
+        self.recording.retain_object(destination.as_any_object());
         Ok(())
     }
 
@@ -1129,6 +1143,8 @@ impl RecordingComputeEncoder<'_> {
         unsafe {
             msg_send![self.inner.as_inner(), copyFromTexture: source.as_any_object(), sourceSlice: source_span.slice, sourceLevel: source_span.level, toTexture: destination.as_any_object(), destinationSlice: destination_slice, destinationLevel: destination_level, sliceCount: source_span.slice_count, levelCount: source_span.level_count]
         }
+        self.recording.retain_object(source.as_any_object());
+        self.recording.retain_object(destination.as_any_object());
         Ok(())
     }
 
@@ -1168,6 +1184,8 @@ impl RecordingComputeEncoder<'_> {
         unsafe {
             msg_send![self.inner.as_inner(), copyFromTexture: source.as_any_object(), sourceSlice: source_region.slice, sourceLevel: source_region.level, sourceOrigin: source_origin, sourceSize: source_size, toTexture: destination.as_any_object(), destinationSlice: destination_origin.slice, destinationLevel: destination_origin.level, destinationOrigin: objc2_metal::MTLOrigin::from(destination_origin.origin)]
         }
+        self.recording.retain_object(source.as_any_object());
+        self.recording.retain_object(destination.as_any_object());
         Ok(())
     }
 
@@ -1220,6 +1238,8 @@ impl RecordingComputeEncoder<'_> {
                 msg_send![self.inner.as_inner(), copyFromTexture: source.as_any_object(), sourceSlice: source_region.slice, sourceLevel: source_region.level, sourceOrigin: origin, sourceSize: size, toBuffer: destination.as_any_object(), destinationOffset: layout.offset, destinationBytesPerRow: layout.bytes_per_row, destinationBytesPerImage: layout.bytes_per_image]
             }
         }
+        self.recording.retain_object(source.as_any_object());
+        self.recording.retain_object(destination.as_any_object());
         Ok(())
     }
 
@@ -1279,6 +1299,8 @@ impl RecordingComputeEncoder<'_> {
                 msg_send![self.inner.as_inner(), copyFromBuffer: source.as_any_object(), sourceOffset: layout.offset, sourceBytesPerRow: layout.bytes_per_row, sourceBytesPerImage: layout.bytes_per_image, sourceSize: size, toTexture: destination.as_any_object(), destinationSlice: destination_origin.slice, destinationLevel: destination_origin.level, destinationOrigin: origin]
             }
         }
+        self.recording.retain_object(source.as_any_object());
+        self.recording.retain_object(destination.as_any_object());
         Ok(())
     }
 
@@ -1718,7 +1740,12 @@ impl RecordingComputeEncoder<'_> {
         table: Option<&super::Mtl4ArgumentTable>,
     ) -> Result<(), Error> {
         self.inner
-            .set_argument_table(table.map(super::Mtl4ArgumentTable::as_generated))
+            .set_argument_table(table.map(super::Mtl4ArgumentTable::as_generated))?;
+        if let Some(table) = table {
+            self.recording
+                .retain_object(table.as_generated().as_inner());
+        }
+        Ok(())
     }
 
     /// Binds the compute pipeline state.
@@ -1726,7 +1753,11 @@ impl RecordingComputeEncoder<'_> {
         &self,
         state: &super::ComputePipelineState,
     ) -> Result<(), Error> {
-        self.inner.set_compute_pipeline_state(state)
+        self.inner.set_compute_pipeline_state(state)?;
+        // SAFETY: a Metal protocol reference is backed by the same Objective-C object.
+        let object = unsafe { &*std::ptr::from_ref(&*state.inner).cast::<AnyObject>() };
+        self.recording.retain_object(object);
+        Ok(())
     }
 
     /// Configures compute threadgroup memory.
@@ -2274,7 +2305,12 @@ impl RecordingRenderEncoder<'_> {
         stages: RenderStages,
     ) -> Result<(), Error> {
         self.inner
-            .set_argument_table(table.map(super::Mtl4ArgumentTable::as_generated), stages)
+            .set_argument_table(table.map(super::Mtl4ArgumentTable::as_generated), stages)?;
+        if let Some(table) = table {
+            self.recording
+                .retain_object(table.as_generated().as_inner());
+        }
+        Ok(())
     }
 
     /// Sets face culling mode.
@@ -2302,7 +2338,11 @@ impl RecordingRenderEncoder<'_> {
         &self,
         state: Option<&metal::DepthStencilState>,
     ) -> Result<(), Error> {
-        self.inner.set_depth_stencil_state(state)
+        self.inner.set_depth_stencil_state(state)?;
+        if let Some(state) = state {
+            self.recording.retain_object(state.as_inner());
+        }
+        Ok(())
     }
 
     /// Binds the render pipeline state.
@@ -2310,7 +2350,11 @@ impl RecordingRenderEncoder<'_> {
         &self,
         state: &super::RenderPipelineState,
     ) -> Result<(), Error> {
-        self.inner.set_render_pipeline_state(state)
+        self.inner.set_render_pipeline_state(state)?;
+        // SAFETY: a Metal protocol reference is backed by the same Objective-C object.
+        let object = unsafe { &*std::ptr::from_ref(&*state.inner).cast::<AnyObject>() };
+        self.recording.retain_object(object);
+        Ok(())
     }
 
     /// Sets the raster viewport.
@@ -3833,6 +3877,29 @@ impl metal4::ComputeCommandEncoder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn encoded_buffer_fill_retains_buffer_until_command_is_discarded() {
+        let device = crate::Device::system_default().expect("Metal device");
+        let allocator = device.new_mtl4_command_allocator().expect("allocator");
+        let buffer = device
+            .new_buffer(16, super::super::ResourceOptions::ResourceStorageModeShared)
+            .unwrap();
+        let weak_buffer = objc2::rc::Weak::new(buffer.as_any_object());
+        let mut recording = device
+            .new_mtl4_command_buffer()
+            .unwrap()
+            .begin(&allocator, None)
+            .unwrap();
+        let encoder = recording.compute_encoder().unwrap();
+        encoder.fill_buffer(&buffer, 0..16, 7).unwrap();
+        encoder.end().unwrap();
+        drop(buffer);
+        let ended = recording.end().unwrap();
+        assert!(weak_buffer.load().is_some());
+        drop(ended);
+        assert!(weak_buffer.load().is_none());
+    }
 
     #[test]
     fn submitted_work_keeps_allocator_alive_after_token_drop() {
