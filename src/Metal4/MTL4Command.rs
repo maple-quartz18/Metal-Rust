@@ -358,6 +358,17 @@ pub struct CompletedCommandBuffers {
 }
 
 impl SubmittedCommandBuffers {
+    /// Registers a one-shot completion callback without blocking the caller.
+    /// If the work is already complete, the callback runs before this returns.
+    pub fn on_complete(
+        &self,
+        callback: impl FnOnce(Result<(), crate::Error>) + Send + 'static,
+    ) -> Result<(), crate::Error> {
+        self.inner
+            .on_complete(move |result| callback(result.map_err(crate::Error::from_ffi)))
+            .map_err(crate::Error::from_ffi)
+    }
+
     /// Returns the submitted batch size.
     #[must_use]
     pub fn count(&self) -> usize {

@@ -35,7 +35,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
 static NEXT_MTL4_SUBMISSION_ID: AtomicU64 = AtomicU64::new(1);
-type CompletionState = Arc<(Mutex<Option<Result<(), Error>>>, Condvar)>;
+type CompletionCallback = Box<dyn FnOnce(Result<(), Error>) + Send + 'static>;
+#[derive(Default)]
+struct CompletionData {
+    result: Option<Result<(), Error>>,
+    callbacks: Vec<CompletionCallback>,
+}
+type CompletionState = Arc<(Mutex<CompletionData>, Condvar)>;
 
 /// A checked span of texture slices and mip levels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -3072,12 +3078,30 @@ impl SubmittedCommandBuffers {
     pub fn is_complete(&self) -> Result<bool, Error> {
         let (lock, _) = &*self.completion;
         match lock.try_lock() {
-            Ok(result) => Ok(result.is_some()),
+            Ok(result) => Ok(result.result.is_some()),
             Err(std::sync::TryLockError::WouldBlock) => Ok(false),
             Err(std::sync::TryLockError::Poisoned(_)) => {
                 Err(Error::unsupported("Metal 4 completion state was poisoned"))
             }
         }
+    }
+
+    /// Registers a one-shot callback. If complete, it runs before this call returns.
+    pub fn on_complete(
+        &self,
+        callback: impl FnOnce(Result<(), Error>) + Send + 'static,
+    ) -> Result<(), Error> {
+        let (lock, _) = &*self.completion;
+        let mut state = lock
+            .lock()
+            .map_err(|_| Error::unsupported("Metal 4 completion state was poisoned"))?;
+        if let Some(result) = state.result.clone() {
+            drop(state);
+            callback(result);
+        } else {
+            state.callbacks.push(Box::new(callback));
+        }
+        Ok(())
     }
 
     /// Blocks without an async runtime until Metal reports completion.
@@ -3086,12 +3110,12 @@ impl SubmittedCommandBuffers {
         let mut result = lock
             .lock()
             .map_err(|_| Error::unsupported("Metal 4 completion state was poisoned"))?;
-        while result.is_none() {
+        while result.result.is_none() {
             result = ready
                 .wait(result)
                 .map_err(|_| Error::unsupported("Metal 4 completion state was poisoned"))?;
         }
-        result.take().expect("completion state checked")?;
+        result.result.clone().expect("completion state checked")?;
         Ok(CompletedCommandBuffers {
             count: self.count,
             submission_ids: self.submission_ids,
@@ -3192,7 +3216,8 @@ impl metal4::CommandQueue {
             sel!(commit:count:options:),
             "MTL4::CommandQueue::commit(options)",
         )?;
-        let completion: CompletionState = Arc::new((Mutex::new(None), Condvar::new()));
+        let completion: CompletionState =
+            Arc::new((Mutex::new(CompletionData::default()), Condvar::new()));
         let callback_state = Arc::clone(&completion);
         let table_counters: Vec<_> = buffers
             .iter()
@@ -3222,9 +3247,17 @@ impl metal4::CommandQueue {
                 counter.fetch_sub(1, Ordering::AcqRel);
             }
             let (lock, ready) = &*callback_state;
-            if let Ok(mut slot) = lock.lock() {
-                *slot = Some(outcome);
+            let callbacks = if let Ok(mut state) = lock.lock() {
+                state.result = Some(outcome.clone());
+                let callbacks = std::mem::take(&mut state.callbacks);
                 ready.notify_all();
+                callbacks
+            } else {
+                Vec::new()
+            };
+            for callback in callbacks {
+                let result = outcome.clone();
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| callback(result)));
             }
         });
         // SAFETY: Selector availability is checked and RcBlock has the exact

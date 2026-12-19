@@ -1530,6 +1530,42 @@ fn metal4_argument_table_rejects_mutation_until_submission_completes() {
 }
 
 #[test]
+fn metal4_completion_callbacks_work_before_and_after_completion() {
+    let device = Device::system_default().expect("default Metal device");
+    let queue = device.new_mtl4_command_queue().unwrap();
+    let signaler = device.new_mtl4_command_queue().unwrap();
+    let gate = device.new_event().unwrap();
+    let allocator = device.new_mtl4_command_allocator().unwrap();
+    let command = device
+        .new_mtl4_command_buffer()
+        .unwrap()
+        .begin(&allocator, None)
+        .unwrap()
+        .end()
+        .unwrap();
+    queue.wait_for_event(&gate, 1).unwrap();
+    let pending = queue.submit(vec![command], None).unwrap();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    pending
+        .on_complete(move |result| sender.send(result.is_ok()).unwrap())
+        .unwrap();
+    let fired_early = receiver.try_recv().is_ok();
+    signaler.signal_event(&gate, 1).unwrap();
+    assert!(
+        receiver
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap()
+    );
+    assert!(!fired_early);
+    let (sender, receiver) = std::sync::mpsc::channel();
+    pending
+        .on_complete(move |result| sender.send(result.is_ok()).unwrap())
+        .unwrap();
+    assert!(receiver.try_recv().unwrap());
+    pending.wait().unwrap();
+}
+
+#[test]
 fn metal4_cross_queue_compute_to_indirect_render() {
     use metal_rust::metal::{ResidencyAllocation, ResidencySetDescriptor, Size as MetalSize};
     use metal_rust::metal4::{
