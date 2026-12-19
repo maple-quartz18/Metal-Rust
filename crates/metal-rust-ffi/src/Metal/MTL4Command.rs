@@ -627,6 +627,53 @@ pub struct RecordingCommandBuffer {
 }
 
 impl RecordingCommandBuffer {
+    fn retain_render_attachments(
+        &self,
+        descriptor: &metal4::RenderPassDescriptor,
+    ) -> Result<(), Error> {
+        let object = descriptor.as_inner();
+        for selector in [
+            sel!(colorAttachments),
+            sel!(depthAttachment),
+            sel!(stencilAttachment),
+        ] {
+            require_selector(object, selector, "MTL4 render pass attachments")?;
+        }
+        // SAFETY: these checked SDK properties return render-pass attachment descriptors.
+        let colors: Retained<AnyObject> = unsafe { msg_send![object, colorAttachments] };
+        require_selector(
+            &colors,
+            sel!(objectAtIndexedSubscript:),
+            "MTL4 color attachments",
+        )?;
+        let depth: Retained<AnyObject> = unsafe { msg_send![object, depthAttachment] };
+        let stencil: Retained<AnyObject> = unsafe { msg_send![object, stencilAttachment] };
+        let mut attachments = Vec::with_capacity(10);
+        for index in 0..8usize {
+            // SAFETY: Metal defines eight color attachment slots.
+            let attachment: Retained<AnyObject> =
+                unsafe { msg_send![&*colors, objectAtIndexedSubscript: index] };
+            attachments.push(attachment);
+        }
+        attachments.extend([depth, stencil]);
+        for attachment in attachments {
+            require_selector(&attachment, sel!(texture), "MTL4 attachment texture")?;
+            require_selector(
+                &attachment,
+                sel!(resolveTexture),
+                "MTL4 attachment resolve texture",
+            )?;
+            // SAFETY: these checked SDK properties return nullable MTLTexture objects.
+            let texture: Option<Retained<AnyObject>> = unsafe { msg_send![&*attachment, texture] };
+            let resolve: Option<Retained<AnyObject>> =
+                unsafe { msg_send![&*attachment, resolveTexture] };
+            for texture in [texture, resolve].into_iter().flatten() {
+                self.retain_object(&texture);
+            }
+        }
+        self.retain_object(object);
+        Ok(())
+    }
     fn retain_object(&self, object: &AnyObject) {
         // SAFETY: a live Objective-C reference is retained for this submission.
         let retained = unsafe { Retained::retain(std::ptr::from_ref(object).cast_mut()) }
@@ -735,6 +782,7 @@ impl RecordingCommandBuffer {
                 "a Metal 4 encoder is already active",
             ));
         }
+        self.retain_render_attachments(descriptor)?;
         let inner = if let Some(options) = options {
             self.inner
                 .render_encoder_with_options(descriptor, options)?
@@ -3922,6 +3970,44 @@ impl metal4::ComputeCommandEncoder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn render_recording_keeps_attachments_alive() {
+        let device = crate::Device::system_default().expect("Metal device");
+        let allocator = device.new_mtl4_command_allocator().unwrap();
+        let desc = super::super::TextureDescriptor::new_2d(
+            super::super::PixelFormat::RGBA8_UNORM,
+            4,
+            4,
+            super::super::ResourceOptions::ResourceStorageModeShared,
+            super::super::TextureUsage::RENDER_TARGET,
+        )
+        .unwrap();
+        let texture = device.new_texture(&desc).unwrap();
+        let weak = objc2::rc::Weak::new(texture.as_any_object());
+        let pass = metal4::RenderPassDescriptor::new().unwrap();
+        pass.set_color_attachment(
+            0,
+            &texture,
+            super::super::ClearColor::new(0.0, 0.0, 0.0, 1.0),
+        )
+        .unwrap();
+        let mut recording = device
+            .new_mtl4_command_buffer()
+            .unwrap()
+            .begin(&allocator, None)
+            .unwrap();
+        recording
+            .render_encoder(&pass, None)
+            .unwrap()
+            .end()
+            .unwrap();
+        drop(pass);
+        drop(texture);
+        let ended = recording.end().unwrap();
+        assert!(weak.load().is_some());
+        drop(ended);
+    }
 
     #[test]
     fn argument_table_keeps_bound_and_replaced_resources_for_recording() {
