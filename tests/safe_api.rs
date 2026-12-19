@@ -92,6 +92,28 @@ fn metal4_render_attachment_subresources_validate_the_bound_texture() {
 }
 
 #[test]
+fn metal4_pipeline_descriptor_views_share_labels() {
+    let compute = metal_rust::metal4::ComputePipelineDescriptor::new().unwrap();
+    compute
+        .as_pipeline_descriptor()
+        .set_label("compute view")
+        .unwrap();
+    assert_eq!(
+        compute.as_pipeline_descriptor().label().unwrap().as_deref(),
+        Some("compute view")
+    );
+    let render = metal_rust::metal4::RenderPipelineDescriptor::new().unwrap();
+    render
+        .as_pipeline_descriptor()
+        .set_label("render view")
+        .unwrap();
+    assert_eq!(
+        render.as_pipeline_descriptor().label().unwrap().as_deref(),
+        Some("render view")
+    );
+}
+
+#[test]
 fn metal4_rebinding_render_attachments_resets_subresources() {
     use metal_rust::metal::{ResidencyAllocation, ResidencySetDescriptor, TextureType};
     let Some(device) = Device::system_default() else {
@@ -3502,6 +3524,30 @@ fn metal4_compiler_render_triangle_readback() {
 
 #[test]
 fn metal4_gpu_generated_indirect_command_buffer_range_draws_selected_command() {
+    run_metal4_gpu_generated_indirect_command_buffer_range(false, false, false);
+}
+
+#[test]
+fn metal4_gpu_generated_indirect_range_with_inherited_pipeline_and_buffers() {
+    run_metal4_gpu_generated_indirect_command_buffer_range(true, false, false);
+}
+
+#[test]
+fn metal4_direct_icb_range_with_inherited_pipeline_and_buffers() {
+    run_metal4_gpu_generated_indirect_command_buffer_range(true, true, false);
+}
+
+#[test]
+#[ignore = "GPU shader validation reports an invalid constant-array load in this ICB path"]
+fn metal4_icb_constant_array_validation_reproducer() {
+    run_metal4_gpu_generated_indirect_command_buffer_range(true, true, true);
+}
+
+fn run_metal4_gpu_generated_indirect_command_buffer_range(
+    inherited: bool,
+    direct_range: bool,
+    constant_array: bool,
+) {
     use metal_rust::metal::{
         IndexType, IndirectCommandBufferDescriptor, IndirectCommandType, ResidencyAllocation,
         ResidencySetDescriptor, Stages,
@@ -3518,18 +3564,21 @@ fn metal4_gpu_generated_indirect_command_buffer_range_draws_selected_command() {
         .new_mtl4_compiler(&CompilerDescriptor::new().unwrap())
         .expect("Metal 4 compiler");
     let library_desc = LibraryDescriptor::new().unwrap();
-    library_desc
-        .set_source(
-            "#include <metal_stdlib>\n\
+    let source = "#include <metal_stdlib>\n\
              using namespace metal;\n\
              struct VertexOut { float4 position [[position]]; uint viewport [[viewport_array_index]]; float4 color; };\n\
-             constant float2 positions[] = { float2(-1,-1), float2(3,-1), float2(-1,3) };\n\
-             vertex VertexOut vertex_green(uint i [[vertex_id]]) { VertexOut o; o.position = float4(positions[i],0,1); o.viewport = 0; o.color = float4(0,1,0,1); return o; }\n\
-             vertex VertexOut vertex_red(uint i [[vertex_id]]) { VertexOut o; o.position = float4(positions[i],0,1); o.viewport = 1; o.color = float4(1,0,0,1); return o; }\n\
+             float2 triangle_position(uint i) { return i == 0 ? float2(-1,-1) : (i == 1 ? float2(3,-1) : float2(-1,3)); }\n\
+             vertex VertexOut vertex_green(uint i [[vertex_id]]) { VertexOut o; o.position = float4(triangle_position(i),0,1); o.viewport = 0; o.color = float4(0,1,0,1); return o; }\n\
+             vertex VertexOut vertex_red(uint i [[vertex_id]]) { VertexOut o; o.position = float4(triangle_position(i),0,1); o.viewport = 1; o.color = float4(1,0,0,1); return o; }\n\
+             vertex VertexOut vertex_inherited(uint i [[vertex_id]], uint instance [[instance_id]]) { VertexOut o; o.position = float4(triangle_position(i),0,1); o.viewport = instance; o.color = instance == 0 ? float4(0,1,0,1) : float4(1,0,0,1); return o; }\n\
              fragment float4 fragment_main(VertexOut in [[stage_in]]) { return in.color; }\n\
-             kernel void cull_and_write_execution_range(device const uint *visible [[buffer(0)]], device uint *range [[buffer(1)]]) { uint first = visible[0]; uint second = visible[1]; range[0] = first != 0 ? 0 : 1; range[1] = first + second; }",
-        )
-        .unwrap();
+             kernel void cull_and_write_execution_range(device const uint *visible [[buffer(0)]], device uint *range [[buffer(1)]]) { uint first = visible[0]; uint second = visible[1]; range[0] = first != 0 ? 0 : 1; range[1] = first + second; }";
+    let source = if constant_array {
+        source.replace("float2 triangle_position(uint i) { return i == 0 ? float2(-1,-1) : (i == 1 ? float2(3,-1) : float2(-1,3)); }", "constant float2 positions[] = { float2(-1,-1), float2(3,-1), float2(-1,3) }; float2 triangle_position(uint i) { return positions[i]; }")
+    } else {
+        source.to_owned()
+    };
+    library_desc.set_source(&source).unwrap();
     let library = compiler
         .new_library(&library_desc)
         .expect("Metal 4 library compilation");
@@ -3541,6 +3590,9 @@ fn metal4_gpu_generated_indirect_command_buffer_range_draws_selected_command() {
         vertex.set_library(Some(&library)).unwrap();
         vertex.set_name(vertex_name).unwrap();
         let desc = RenderPipelineDescriptor::new().unwrap();
+        desc.as_pipeline_descriptor()
+            .set_label(vertex_name)
+            .unwrap();
         desc.set_vertex_function_descriptor(Some(&vertex.as_function_descriptor()))
             .unwrap();
         desc.set_fragment_function_descriptor(Some(&fragment.as_function_descriptor()))
@@ -3563,12 +3615,17 @@ fn metal4_gpu_generated_indirect_command_buffer_range_draws_selected_command() {
     };
     let green_pipeline = make_pipeline("vertex_green");
     let red_pipeline = make_pipeline("vertex_red");
+    let inherited_pipeline = make_pipeline("vertex_inherited");
     let range_function = LibraryFunctionDescriptor::new().unwrap();
     range_function.set_library(Some(&library)).unwrap();
     range_function
         .set_name("cull_and_write_execution_range")
         .unwrap();
     let compute_desc = ComputePipelineDescriptor::new().unwrap();
+    compute_desc
+        .as_pipeline_descriptor()
+        .set_label("icb-range-compute")
+        .unwrap();
     compute_desc
         .set_compute_function_descriptor(Some(&range_function.as_function_descriptor()))
         .unwrap();
@@ -3595,6 +3652,8 @@ fn metal4_gpu_generated_indirect_command_buffer_range_draws_selected_command() {
     indices.write(0, &[0, 0, 1, 0, 2, 0]).unwrap();
 
     let icb_desc = IndirectCommandBufferDescriptor::new().unwrap();
+    icb_desc.set_inherit_pipeline_state(inherited).unwrap();
+    icb_desc.set_inherit_buffers(inherited).unwrap();
     icb_desc
         .set_command_types(IndirectCommandType::IndirectCommandTypeDrawIndexed)
         .unwrap();
@@ -3602,7 +3661,9 @@ fn metal4_gpu_generated_indirect_command_buffer_range_draws_selected_command() {
         .new_indirect_command_buffer(&icb_desc, 2, ResourceOptions::default())
         .expect("indexed indirect command buffer");
     icb.with_indirect_render_command(0, |command| {
-        command.set_render_pipeline_state(&green_pipeline);
+        if !inherited {
+            command.set_render_pipeline_state(&green_pipeline);
+        }
         command.draw_indexed_primitives(
             metal_rust::PrimitiveType::Triangle,
             3,
@@ -3616,7 +3677,9 @@ fn metal4_gpu_generated_indirect_command_buffer_range_draws_selected_command() {
     })
     .unwrap();
     icb.with_indirect_render_command(1, |command| {
-        command.set_render_pipeline_state(&red_pipeline);
+        if !inherited {
+            command.set_render_pipeline_state(&red_pipeline);
+        }
         command.draw_indexed_primitives(
             metal_rust::PrimitiveType::Triangle,
             3,
@@ -3625,7 +3688,7 @@ fn metal4_gpu_generated_indirect_command_buffer_range_draws_selected_command() {
             0,
             1,
             0,
-            0,
+            if inherited { 1 } else { 0 },
         )
     })
     .unwrap();
@@ -3664,6 +3727,7 @@ fn metal4_gpu_generated_indirect_command_buffer_range_draws_selected_command() {
         ([0; 8], [0, 0, 0, 255], [0, 0, 0, 255]),
         ([1, 0, 0, 0, 1, 0, 0, 0], [0, 255, 0, 255], [255, 0, 0, 255]),
     ] {
+        eprintln!("ICB_VALIDATION_CASE flags={flags:?}");
         visibility.write(0, &flags).unwrap();
         let fence = device.new_fence().unwrap();
         let allocator = device.new_mtl4_command_allocator().unwrap();
@@ -3672,7 +3736,11 @@ fn metal4_gpu_generated_indirect_command_buffer_range_draws_selected_command() {
             .unwrap()
             .begin(&allocator, None)
             .unwrap();
+        command_buffer
+            .set_label(Some("ICB validation command buffer"))
+            .unwrap();
         let compute = command_buffer.compute_encoder().unwrap();
+        compute.set_label(Some("ICB range generation")).unwrap();
         compute
             .set_compute_pipeline_state(&compute_pipeline)
             .unwrap();
@@ -3684,6 +3752,12 @@ fn metal4_gpu_generated_indirect_command_buffer_range_draws_selected_command() {
         compute.end().unwrap();
 
         let render = command_buffer.render_encoder(&render_pass, None).unwrap();
+        render.set_label(Some("ICB indirect render")).unwrap();
+        if inherited {
+            render
+                .set_render_pipeline_state(&inherited_pipeline)
+                .unwrap();
+        }
         render.wait_for_fence(&fence, Stages::StageVertex).unwrap();
         render
             .set_viewports(&[
@@ -3712,11 +3786,18 @@ fn metal4_gpu_generated_indirect_command_buffer_range_draws_selected_command() {
                 .execute_commands_indirect(&icb, &undersized_range, 0)
                 .is_err()
         );
-        render.execute_commands_indirect(&icb, &range, 0).unwrap();
+        if direct_range {
+            let first = if flags[0] != 0 { 0 } else { 1 };
+            let count = usize::from(flags[0]) + usize::from(flags[4]);
+            render.execute_commands(&icb, first..first + count).unwrap();
+        } else {
+            render.execute_commands_indirect(&icb, &range, 0).unwrap();
+        }
         render.update_fence(&fence, Stages::StageFragment).unwrap();
         render.end().unwrap();
 
         let copy = command_buffer.compute_encoder().unwrap();
+        copy.set_label(Some("ICB readback copy")).unwrap();
         copy.wait_for_fence(&fence, Stages::StageBlit).unwrap();
         copy.copy_texture_to_buffer(
             &target,
@@ -3754,7 +3835,7 @@ fn metal4_gpu_generated_indirect_command_buffer_range_draws_selected_command() {
         );
     }
     eprintln!(
-        "HARDWARE_PASS: Metal 4 GPU visibility patterns [0,1], [1,0], [0,0], [1,1] generated valid ICB ranges and rendered matching indexed draws; rejected a 7-byte range buffer"
+        "HARDWARE_PASS: Metal 4 visibility patterns rendered matching indexed draws (inherited={inherited}, direct_range={direct_range}, constant_array={constant_array}); rejected a 7-byte range buffer"
     );
 }
 

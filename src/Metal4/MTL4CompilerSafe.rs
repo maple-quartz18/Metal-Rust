@@ -568,9 +568,20 @@ impl RenderPipelineColorAttachmentDescriptorArray {
 }
 
 impl RenderPipelineDescriptor {
+    /// Returns the inherited pipeline descriptor for labels and shared options.
+    pub fn as_pipeline_descriptor(&self) -> crate::metal4::PipelineDescriptor {
+        crate::metal4::PipelineDescriptor::from_ffi(self.inner.as_pipeline_descriptor())
+    }
     /// Restores all render-pipeline properties to Metal defaults.
     pub fn reset_safe(&self) -> Result<(), Error> {
         self.inner.reset_safe().map_err(Error::from_ffi)
+    }
+}
+
+impl ComputePipelineDescriptor {
+    /// Returns the inherited pipeline descriptor for labels and shared options.
+    pub fn as_pipeline_descriptor(&self) -> crate::metal4::PipelineDescriptor {
+        crate::metal4::PipelineDescriptor::from_ffi(self.inner.as_pipeline_descriptor())
     }
 }
 
