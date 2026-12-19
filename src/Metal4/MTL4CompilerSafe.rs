@@ -634,6 +634,20 @@ impl StitchedFunctionDescriptor {
 }
 
 impl RenderPassDescriptor {
+    /// Loads and stores an existing color attachment.
+    pub fn set_color_attachment_load(&self, index: usize, texture: &Texture) -> Result<(), Error> {
+        self.inner
+            .set_color_attachment_load(index, &texture.inner)
+            .map_err(Error::from_ffi)
+    }
+
+    /// Loads and stores an existing Depth32Float attachment.
+    pub fn set_depth32_attachment_load(&self, texture: &Texture) -> Result<(), Error> {
+        self.inner
+            .set_depth32_attachment_load(&texture.inner)
+            .map_err(Error::from_ffi)
+    }
+
     /// Sets a checked color attachment with a clear load action and stored result.
     pub fn set_color_attachment(
         &self,

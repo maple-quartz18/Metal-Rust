@@ -619,6 +619,17 @@ impl SamplerState {
     }
 }
 
+impl DepthStencilState {
+    /// Wraps a depth-stencil state imported by the audited FFI boundary.
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn from_ffi_depth_stencil_state(
+        inner: metal_rust_ffi::__private::objects::metal::DepthStencilState,
+    ) -> Self {
+        Self::from_ffi(inner)
+    }
+}
+
 impl CounterSet {
     /// Returns the counters in this set as owned wrappers.
     pub fn counters_vec(&self) -> Result<Vec<Counter>, Error> {

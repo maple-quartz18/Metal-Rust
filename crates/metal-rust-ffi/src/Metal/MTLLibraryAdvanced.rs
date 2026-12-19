@@ -19,7 +19,7 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, ProtocolObject};
 use objc2::{msg_send, sel};
 use objc2_foundation::{NSData, NSError, NSRange, NSString, NSURL};
-use objc2_metal::MTLSamplerState;
+use objc2_metal::{MTLDepthStencilState, MTLSamplerState};
 use std::ffi::CStr;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -985,6 +985,23 @@ impl DepthStencilDescriptor {
 }
 
 impl DepthStencilState {
+    /// Retains a native depth-stencil state for audited backend interoperation.
+    ///
+    /// # Safety
+    /// The state must be a live Metal object and used with its own native device.
+    #[doc(hidden)]
+    #[must_use]
+    pub unsafe fn from_mtl_depth_stencil_state(
+        state: &ProtocolObject<dyn MTLDepthStencilState>,
+    ) -> Self {
+        // SAFETY: the caller provides a live Objective-C protocol object.
+        let inner = unsafe {
+            Retained::retain(std::ptr::from_ref(state).cast::<AnyObject>().cast_mut())
+                .expect("a valid MTLDepthStencilState reference is non-null")
+        };
+        Self::from_inner(inner)
+    }
+
     /// Returns the opaque GPU resource identifier.
     pub fn gpu_resource_id(&self) -> Result<ResourceID, Error> {
         gpu_resource_id(self.as_inner(), "MTL::DepthStencilState::gpuResourceID")

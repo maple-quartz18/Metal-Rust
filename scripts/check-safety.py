@@ -126,6 +126,10 @@ AUDITED_FFI_UNSAFE_METHODS: dict[tuple[str, str], tuple[str, str]] = {
         "Metal/MTLLibraryAdvanced.rs",
         "pubunsafefnfrom_mtl_sampler_state(sampler:&ProtocolObject<dynMTLSamplerState>)->Self{",
     ),
+    ("DepthStencilState", "from_mtl_depth_stencil_state"): (
+        "Metal/MTLLibraryAdvanced.rs",
+        "pubunsafefnfrom_mtl_depth_stencil_state(state:&ProtocolObject<dynMTLDepthStencilState>)->Self{",
+    ),
     ("SpatialScaler", "encode_into_mtl_command_buffer"): (
         "MetalFX/MTLFXSpatialScaler.rs",
         "pubunsafefnencode_into_mtl_command_buffer(&self,command_buffer:&ProtocolObject<dynMTLCommandBuffer>,){",
