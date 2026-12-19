@@ -746,6 +746,12 @@ impl RecordingCommandBuffer {
         self.retain_object(texture.as_any_object());
     }
 
+    /// Retains a layer drawable until GPU completion. The caller remains
+    /// responsible for drawable waits, signaling, residency, and presentation.
+    pub fn retain_drawable(&mut self, drawable: &LayerDrawable) {
+        self.retain_object((*drawable.inner).as_ref());
+    }
+
     /// Encodes Metal4FX frame interpolation while this buffer is recording.
     #[doc(hidden)]
     pub fn encode_frame_interpolator(

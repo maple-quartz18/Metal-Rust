@@ -11,6 +11,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     layer.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
     layer.setDrawableSize(CGSize::new(64.0, 64.0));
     let raw = layer.nextDrawable().ok_or("no drawable")?;
+    let weak_drawable = objc2::rc::Weak::new(&*raw);
     // SAFETY: all objects are live on their owning thread and all resources use the same device.
     let (device, residency, drawable) = unsafe {
         (
@@ -44,11 +45,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     pass.set_color_attachment(0, &texture, metal_rust::ClearColor::new(0.2, 0.4, 0.6, 1.0))?;
     let allocator = device.new_mtl4_command_allocator()?;
     let mut command = device.new_mtl4_command_buffer()?.begin(&allocator, None)?;
+    command.retain_drawable(&drawable);
     command.render_encoder(&pass, None)?.end()?;
+    let gate = device.new_shared_event()?;
+    queue.wait_for_event(&gate.as_event(), 1)?;
     queue.wait_for_drawable(&drawable)?;
     let submission = queue.submit(vec![command.end()?], None)?;
     queue.signal_drawable(&drawable)?;
     drawable.present()?;
+    drop(drawable);
+    drop(raw);
+    assert!(
+        weak_drawable.load().is_some(),
+        "in-flight drawable must remain live"
+    );
+    let signaler = device.new_mtl4_command_queue()?;
+    signaler.signal_event(&gate.as_event(), 1)?;
     submission.wait()?;
     queue.remove_layer_residency_set(&residency)?;
     println!("imported drawable Metal 4 render, signal, present and completion succeeded");

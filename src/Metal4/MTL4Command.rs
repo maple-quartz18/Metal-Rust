@@ -245,6 +245,12 @@ impl RecordingCommandBuffer {
         self.inner.retain_texture(&texture.inner);
     }
 
+    /// Keeps a layer drawable alive until this submission completes. Drawable
+    /// synchronization and presentation remain the caller's responsibility.
+    pub fn retain_drawable(&mut self, drawable: &crate::quartz_core::Drawable) {
+        self.inner.retain_drawable(&drawable.inner);
+    }
+
     /// Borrows the internal recording state for crate-private safe adapters.
     pub(crate) fn as_ffi_mut(&mut self) -> &mut metal_rust_ffi::RecordingCommandBuffer {
         &mut self.inner
