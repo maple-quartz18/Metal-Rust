@@ -9,6 +9,7 @@ use objc2::{msg_send, sel};
 use objc2_core_foundation::CGSize;
 use objc2_core_graphics::CGColorSpace;
 use objc2_foundation::{NSObjectProtocol, NSThread};
+use objc2_metal::MTLResidencySet;
 use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer};
 use raw_window_handle::{AppKitWindowHandle, RawWindowHandle, WindowHandle};
 
@@ -21,6 +22,25 @@ pub struct LayerResidencySet {
 }
 
 impl LayerResidencySet {
+    /// Retains an already acquired read-only layer residency set.
+    ///
+    /// # Safety
+    /// The set must be live, originate from a CAMetalLayer on the same device,
+    /// and the layer's device must not change until its GPU use completes. The
+    /// caller must never modify this layer-owned set.
+    #[doc(hidden)]
+    #[must_use]
+    pub unsafe fn from_mtl_layer_residency_set(set: &ProtocolObject<dyn MTLResidencySet>) -> Self {
+        // SAFETY: the caller guarantees a live layer-owned residency set.
+        let inner =
+            unsafe { Retained::retain(std::ptr::from_ref(set).cast::<AnyObject>().cast_mut()) }
+                .expect("live layer residency set");
+        Self {
+            inner,
+            _thread_bound: ThreadBound::new(),
+        }
+    }
+
     /// Retains the current read-only residency set of a native layer.
     ///
     /// # Safety

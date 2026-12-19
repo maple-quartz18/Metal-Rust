@@ -138,6 +138,10 @@ AUDITED_FFI_UNSAFE_METHODS: dict[tuple[str, str], tuple[str, str]] = {
         "Metal/MTL4Command.rs",
         "pubunsafefnas_mtl4_command_queue(&self)->&ProtocolObject<dynMTL4CommandQueue>{",
     ),
+    ("LayerResidencySet", "from_mtl_layer_residency_set"): (
+        "QuartzCore/CAMetalLayer.rs",
+        "pubunsafefnfrom_mtl_layer_residency_set(set:&ProtocolObject<dynMTLResidencySet>)->Self{",
+    ),
     ("LayerResidencySet", "from_cametal_layer"): (
         "QuartzCore/CAMetalLayer.rs",
         "pubunsafefnfrom_cametal_layer(layer:&CAMetalLayer)->Result<Self,Error>{",

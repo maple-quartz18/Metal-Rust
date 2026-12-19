@@ -11,12 +11,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     layer.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
     layer.setDrawableSize(CGSize::new(64.0, 64.0));
     let raw = layer.nextDrawable().ok_or("no drawable")?;
+    let raw_residency = layer.residencySet();
     let weak_drawable = objc2::rc::Weak::new(&*raw);
     // SAFETY: all objects are live on their owning thread and all resources use the same device.
     let (device, residency, drawable) = unsafe {
         (
             Device::from_mtl_device(&native),
-            LayerResidencySet::from_cametal_layer(&layer).expect("layer residency"),
+            LayerResidencySet::from_mtl_layer_residency_set(&raw_residency),
             Drawable::from_cametal_drawable(&raw),
         )
     };
