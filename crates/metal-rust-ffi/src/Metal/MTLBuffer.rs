@@ -31,6 +31,32 @@ impl Buffer {
         }
     }
 
+    /// Imports a borrowed native buffer and retains the same Objective-C object.
+    ///
+    /// This supports audited backend interoperation with resources created by
+    /// another Metal owner. It preserves object identity and does not provide
+    /// GPU synchronization or validate the buffer's intended use.
+    ///
+    /// # Safety
+    ///
+    /// `buffer` must be a live object conforming to `MTLBuffer` for this call.
+    /// The caller must use a buffer from the same native device as the Metal-Rust
+    /// command queue and preserve all GPU read/write ordering and allocation
+    /// lifetime requirements.
+    #[doc(hidden)]
+    #[must_use]
+    pub unsafe fn from_mtl_buffer(buffer: &ProtocolObject<dyn MTLBuffer>) -> Result<Self, Error> {
+        // SAFETY: the caller guarantees a live MTLBuffer; retaining gives this
+        // wrapper independent ownership without changing object identity.
+        let inner = unsafe {
+            Retained::retain(std::ptr::from_ref(buffer).cast_mut())
+                .expect("a valid MTLBuffer reference is non-null")
+        };
+        let storage = StorageMode::try_from_system_raw(inner.storageMode().0)
+            .ok_or_else(|| Error::unsupported("Metal returned an unknown buffer storage mode"))?;
+        Ok(Self::new(inner, storage))
+    }
+
     pub(crate) fn from_any_object(inner: Retained<AnyObject>) -> Result<Self, Error> {
         // SAFETY: generated callers use this only for selectors declared to
         // return an object conforming to MTLBuffer.

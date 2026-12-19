@@ -102,6 +102,10 @@ AUDITED_FFI_UNSAFE_METHODS: dict[tuple[str, str], tuple[str, str]] = {
         "Metal/MTLDevice.rs",
         "pubunsafefnas_mtl_device(&self)->&ProtocolObject<dynMTLDevice>{",
     ),
+    ("Buffer", "from_mtl_buffer"): (
+        "Metal/MTLBuffer.rs",
+        "pubunsafefnfrom_mtl_buffer(buffer:&ProtocolObject<dynMTLBuffer>)->Result<Self,Error>{",
+    ),
     ("Texture", "as_mtl_texture"): (
         "Metal/MTLTexture.rs",
         "pubunsafefnas_mtl_texture(&self)->&ProtocolObject<dynMTLTexture>{",
