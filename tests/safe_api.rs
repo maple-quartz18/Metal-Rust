@@ -455,6 +455,35 @@ fn mtl4fx_frame_interpolator_inherited_properties_are_runtime_gated() {
     interpolator
         .set_depth_reversed(true)
         .expect("valid depth convention");
+    // macOS 27 adds camera matrices to the interpolator. Use non-symmetric
+    // columns so the actual Objective-C SIMD ABI is checked for transposition.
+    let world = metal_rust::Matrix4x4::new([
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [2.0, 3.0, 4.0, 1.0],
+    ])
+    .unwrap();
+    let projection = metal_rust::Matrix4x4::new([
+        [1.5, 0.0, 0.0, 0.0],
+        [0.0, 2.0, 0.0, 0.0],
+        [0.0, 0.0, 0.01, -1.0],
+        [0.0, 0.0, 0.05, 0.0],
+    ])
+    .unwrap();
+    match interpolator.set_world_to_view_matrix(world) {
+        Ok(()) => {
+            interpolator
+                .set_view_to_clip_matrix(projection)
+                .expect("projection matrix");
+            assert_eq!(interpolator.world_to_view_matrix().unwrap(), world);
+            assert_eq!(interpolator.view_to_clip_matrix().unwrap(), projection);
+        }
+        Err(error) if error.kind() == ErrorKind::Unsupported => {
+            skipped("camera matrices require macOS 27")
+        }
+        Err(error) => panic!("unexpected camera matrix error: {error}"),
+    }
     assert_eq!(
         interpolator.set_delta_time(f32::NAN).unwrap_err().kind(),
         ErrorKind::InvalidArgument

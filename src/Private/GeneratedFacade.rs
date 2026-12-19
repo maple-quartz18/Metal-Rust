@@ -14329,6 +14329,36 @@ pub(crate) mod metal4_fx {
                 .encode_frame_interpolator(&self.inner)
                 .map_err(crate::Error::from_ffi)
         }
+        /// Reads an aligned MetalFX transformation matrix.
+        pub fn world_to_view_matrix(&self) -> Result<crate::metal_fx::Matrix4x4, crate::Error> {
+            self.inner
+                .world_to_view_matrix()
+                .map_err(crate::Error::from_ffi)
+        }
+        /// Writes a finite aligned MetalFX transformation matrix.
+        pub fn set_world_to_view_matrix(
+            &self,
+            value: crate::metal_fx::Matrix4x4,
+        ) -> Result<(), crate::Error> {
+            self.inner
+                .set_world_to_view_matrix(value)
+                .map_err(crate::Error::from_ffi)
+        }
+        /// Reads an aligned MetalFX transformation matrix.
+        pub fn view_to_clip_matrix(&self) -> Result<crate::metal_fx::Matrix4x4, crate::Error> {
+            self.inner
+                .view_to_clip_matrix()
+                .map_err(crate::Error::from_ffi)
+        }
+        /// Writes a finite aligned MetalFX transformation matrix.
+        pub fn set_view_to_clip_matrix(
+            &self,
+            value: crate::metal_fx::Matrix4x4,
+        ) -> Result<(), crate::Error> {
+            self.inner
+                .set_view_to_clip_matrix(value)
+                .map_err(crate::Error::from_ffi)
+        }
     }
 
     /// Safe owned facade for `MTL4FX::SpatialScaler`.
@@ -15522,6 +15552,36 @@ pub(crate) mod metal_fx {
                 .encode_to_command_buffer(&mut command_buffer.inner)
                 .map_err(crate::Error::from_ffi)
         }
+        /// Reads an aligned MetalFX transformation matrix.
+        pub fn world_to_view_matrix(&self) -> Result<crate::metal_fx::Matrix4x4, crate::Error> {
+            self.inner
+                .world_to_view_matrix()
+                .map_err(crate::Error::from_ffi)
+        }
+        /// Writes a finite aligned MetalFX transformation matrix.
+        pub fn set_world_to_view_matrix(
+            &self,
+            value: crate::metal_fx::Matrix4x4,
+        ) -> Result<(), crate::Error> {
+            self.inner
+                .set_world_to_view_matrix(value)
+                .map_err(crate::Error::from_ffi)
+        }
+        /// Reads an aligned MetalFX transformation matrix.
+        pub fn view_to_clip_matrix(&self) -> Result<crate::metal_fx::Matrix4x4, crate::Error> {
+            self.inner
+                .view_to_clip_matrix()
+                .map_err(crate::Error::from_ffi)
+        }
+        /// Writes a finite aligned MetalFX transformation matrix.
+        pub fn set_view_to_clip_matrix(
+            &self,
+            value: crate::metal_fx::Matrix4x4,
+        ) -> Result<(), crate::Error> {
+            self.inner
+                .set_view_to_clip_matrix(value)
+                .map_err(crate::Error::from_ffi)
+        }
     }
 
     /// Safe owned facade for `MTLFX::FrameInterpolatorBase`.
@@ -16001,6 +16061,36 @@ pub(crate) mod metal_fx {
         pub fn set_should_reset_history(&self, value: bool) -> Result<(), crate::Error> {
             self.inner
                 .set_should_reset_history(value)
+                .map_err(crate::Error::from_ffi)
+        }
+        /// Reads an aligned MetalFX transformation matrix.
+        pub fn world_to_view_matrix(&self) -> Result<crate::metal_fx::Matrix4x4, crate::Error> {
+            self.inner
+                .world_to_view_matrix()
+                .map_err(crate::Error::from_ffi)
+        }
+        /// Writes a finite aligned MetalFX transformation matrix.
+        pub fn set_world_to_view_matrix(
+            &self,
+            value: crate::metal_fx::Matrix4x4,
+        ) -> Result<(), crate::Error> {
+            self.inner
+                .set_world_to_view_matrix(value)
+                .map_err(crate::Error::from_ffi)
+        }
+        /// Reads an aligned MetalFX transformation matrix.
+        pub fn view_to_clip_matrix(&self) -> Result<crate::metal_fx::Matrix4x4, crate::Error> {
+            self.inner
+                .view_to_clip_matrix()
+                .map_err(crate::Error::from_ffi)
+        }
+        /// Writes a finite aligned MetalFX transformation matrix.
+        pub fn set_view_to_clip_matrix(
+            &self,
+            value: crate::metal_fx::Matrix4x4,
+        ) -> Result<(), crate::Error> {
+            self.inner
+                .set_view_to_clip_matrix(value)
                 .map_err(crate::Error::from_ffi)
         }
     }
