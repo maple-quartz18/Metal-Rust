@@ -3198,6 +3198,8 @@ impl metal4::CommandQueue {
             })
             .collect();
         keepalive_objects.extend(table_bindings.iter().map(|object| &**object));
+        // Keep the native queue alive through asynchronous completion as well.
+        keepalive_objects.push(self.as_inner());
         let keepalive = NSArray::from_slice(&keepalive_objects);
         let object = self.as_inner();
         // The exposed options currently have no configurable properties or
