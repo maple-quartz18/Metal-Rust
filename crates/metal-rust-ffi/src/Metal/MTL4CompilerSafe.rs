@@ -1318,6 +1318,8 @@ impl metal4::RenderPassDescriptor {
         let attachment: Retained<AnyObject> = unsafe { msg_send![descriptor, depthAttachment] };
         for selector in [
             sel!(setTexture:),
+            sel!(setLevel:),
+            sel!(setSlice:),
             sel!(setLoadAction:),
             sel!(setStoreAction:),
         ] {
@@ -1330,6 +1332,8 @@ impl metal4::RenderPassDescriptor {
         // SAFETY: setters are checked; texture and the load/store enums match the SDK ABI.
         unsafe {
             let _: () = msg_send![&*attachment, setTexture: texture.as_any_object()];
+            let _: () = msg_send![&*attachment, setLevel: 0usize];
+            let _: () = msg_send![&*attachment, setSlice: 0usize];
             let _: () = msg_send![&*attachment, setLoadAction: MTLLoadAction::Load];
             let _: () = msg_send![&*attachment, setStoreAction: MTLStoreAction::Store];
         }
@@ -1390,6 +1394,8 @@ impl metal4::RenderPassDescriptor {
             unsafe { msg_send![&*attachments, objectAtIndexedSubscript: index] };
         for (selector, operation) in [
             (sel!(setTexture:), "MTL4 color attachment texture"),
+            (sel!(setLevel:), "MTL4 color attachment mip level"),
+            (sel!(setSlice:), "MTL4 color attachment slice"),
             (sel!(setLoadAction:), "MTL4 color attachment load action"),
             (sel!(setStoreAction:), "MTL4 color attachment store action"),
             (sel!(setClearColor:), "MTL4 color attachment clear color"),
@@ -1402,6 +1408,8 @@ impl metal4::RenderPassDescriptor {
         // and the load/store enums and clear-color struct match their ObjC ABI.
         unsafe {
             let _: () = msg_send![&*attachment, setTexture: texture.as_any_object()];
+            let _: () = msg_send![&*attachment, setLevel: 0usize];
+            let _: () = msg_send![&*attachment, setSlice: 0usize];
             let _: () = msg_send![&*attachment, setLoadAction: MTLLoadAction::Clear];
             let _: () = msg_send![&*attachment, setStoreAction: MTLStoreAction::Store];
             let _: () = msg_send![&*attachment, setClearColor: MTLClearColor {
@@ -1451,7 +1459,11 @@ impl metal4::RenderPassDescriptor {
             unsafe { msg_send![&*attachments, objectAtIndexedSubscript: index] };
         for (selector, operation) in [
             (sel!(setTexture:), "MTL4 MSAA attachment texture"),
+            (sel!(setLevel:), "MTL4 MSAA attachment mip level"),
+            (sel!(setSlice:), "MTL4 MSAA attachment slice"),
             (sel!(setResolveTexture:), "MTL4 MSAA resolve texture"),
+            (sel!(setResolveLevel:), "MTL4 MSAA resolve mip level"),
+            (sel!(setResolveSlice:), "MTL4 MSAA resolve slice"),
             (sel!(setLoadAction:), "MTL4 MSAA load action"),
             (sel!(setStoreAction:), "MTL4 MSAA store action"),
             (sel!(setClearColor:), "MTL4 MSAA clear color"),
@@ -1464,7 +1476,11 @@ impl metal4::RenderPassDescriptor {
         // and source/resolve textures obey Metal's documented MSAA constraints.
         unsafe {
             let _: () = msg_send![&*attachment, setTexture: texture.as_any_object()];
+            let _: () = msg_send![&*attachment, setLevel: 0usize];
+            let _: () = msg_send![&*attachment, setSlice: 0usize];
             let _: () = msg_send![&*attachment, setResolveTexture: resolve_texture.as_any_object()];
+            let _: () = msg_send![&*attachment, setResolveLevel: 0usize];
+            let _: () = msg_send![&*attachment, setResolveSlice: 0usize];
             let _: () = msg_send![&*attachment, setLoadAction: MTLLoadAction::Clear];
             let _: () = msg_send![&*attachment, setStoreAction: MTLStoreAction::MultisampleResolve];
             let _: () = msg_send![&*attachment, setClearColor: MTLClearColor {

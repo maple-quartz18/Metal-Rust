@@ -92,6 +92,71 @@ fn metal4_render_attachment_subresources_validate_the_bound_texture() {
 }
 
 #[test]
+fn metal4_rebinding_render_attachments_resets_subresources() {
+    use metal_rust::metal::{ResidencyAllocation, ResidencySetDescriptor, TextureType};
+    let Some(device) = Device::system_default() else {
+        skipped("no Metal device");
+        return;
+    };
+    let make_texture = |format, array| {
+        let size = if array { 4 } else { 1 };
+        let desc = TextureDescriptor::new_2d(
+            format,
+            size,
+            size,
+            ResourceOptions::PRIVATE,
+            TextureUsage::RENDER_TARGET,
+        )
+        .unwrap();
+        if array {
+            desc.set_texture_type(TextureType::D2Array);
+            desc.set_array_length(2).unwrap();
+            desc.set_mipmap_level_count(2).unwrap();
+        }
+        device.new_texture(&desc).unwrap()
+    };
+    let old_color = make_texture(PixelFormat::RGBA8_UNORM, true);
+    let old_depth = make_texture(PixelFormat::DEPTH32_FLOAT, true);
+    let new_color = make_texture(PixelFormat::RGBA8_UNORM, false);
+    let new_depth = make_texture(PixelFormat::DEPTH32_FLOAT, false);
+    let pass = metal_rust::metal4::RenderPassDescriptor::new().unwrap();
+    pass.set_color_attachment(0, &old_color, ClearColor::new(0.0, 0.0, 0.0, 1.0))
+        .unwrap();
+    pass.set_color_attachment_subresource(0, &old_color, 1, 1)
+        .unwrap();
+    pass.set_depth32_attachment_clear(&old_depth, 1.0).unwrap();
+    pass.set_depth_attachment_subresource(&old_depth, 1, 1)
+        .unwrap();
+    pass.set_color_attachment(0, &new_color, ClearColor::new(1.0, 0.0, 0.0, 1.0))
+        .unwrap();
+    pass.set_depth32_attachment_clear(&new_depth, 1.0).unwrap();
+    let residency = device
+        .new_residency_set(&ResidencySetDescriptor::new().unwrap())
+        .unwrap();
+    residency
+        .add_allocations(&[
+            ResidencyAllocation::Texture(&new_color),
+            ResidencyAllocation::Texture(&new_depth),
+        ])
+        .unwrap();
+    residency.commit().unwrap();
+    let queue = device.new_mtl4_command_queue().unwrap();
+    queue.add_residency_set(&residency).unwrap();
+    let allocator = device.new_mtl4_command_allocator().unwrap();
+    let mut commands = device
+        .new_mtl4_command_buffer()
+        .unwrap()
+        .begin(&allocator, None)
+        .unwrap();
+    commands.render_encoder(&pass, None).unwrap().end().unwrap();
+    queue
+        .submit(vec![commands.end().unwrap()], None)
+        .unwrap()
+        .wait()
+        .unwrap();
+}
+
+#[test]
 fn checked_value_constructors_are_stable() {
     fn assert_owned_clone<T: Clone>() {}
 
