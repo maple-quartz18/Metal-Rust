@@ -1254,6 +1254,34 @@ impl metal4::RenderPassDescriptor {
         Ok(())
     }
 
+    /// Clears and stores a Depth32Float attachment.
+    pub fn set_depth32_attachment_clear(
+        &self,
+        texture: &Texture,
+        clear_depth: f64,
+    ) -> Result<(), Error> {
+        if !clear_depth.is_finite() || !(0.0..=1.0).contains(&clear_depth) {
+            return Err(Error::invalid_argument(
+                "depth clear value must be finite and between zero and one",
+            ));
+        }
+        self.set_depth32_attachment_load(texture)?;
+        // SAFETY: set_depth32_attachment_load checked this property and the attachment setters.
+        let attachment: Retained<AnyObject> =
+            unsafe { msg_send![self.as_inner(), depthAttachment] };
+        if !attachment.responds_to(sel!(setClearDepth:)) {
+            return Err(Error::unsupported(
+                "MTL4 depth attachment clear setter is unavailable",
+            ));
+        }
+        // SAFETY: selectors are checked and clearDepth uses the SDK's double ABI.
+        unsafe {
+            let _: () = msg_send![&*attachment, setClearDepth: clear_depth];
+            let _: () = msg_send![&*attachment, setLoadAction: MTLLoadAction::Clear];
+        }
+        Ok(())
+    }
+
     /// Sets a checked color attachment using a clear load and store action.
     pub fn set_color_attachment(
         &self,

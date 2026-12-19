@@ -648,6 +648,17 @@ impl RenderPassDescriptor {
             .map_err(Error::from_ffi)
     }
 
+    /// Clears and stores a Depth32Float attachment.
+    pub fn set_depth32_attachment_clear(
+        &self,
+        texture: &Texture,
+        clear_depth: f64,
+    ) -> Result<(), Error> {
+        self.inner
+            .set_depth32_attachment_clear(&texture.inner, clear_depth)
+            .map_err(Error::from_ffi)
+    }
+
     /// Sets a checked color attachment with a clear load action and stored result.
     pub fn set_color_attachment(
         &self,
