@@ -1285,6 +1285,79 @@ impl metal4::RenderPassDescriptor {
         set_render_attachment_subresource(&attachment, texture, level, slice)
     }
 
+    /// Selects a mip and array slice of the texture bound to the stencil attachment.
+    pub fn set_stencil_attachment_subresource(
+        &self,
+        texture: &Texture,
+        level: usize,
+        slice: usize,
+    ) -> Result<(), Error> {
+        if !self.as_inner().responds_to(sel!(stencilAttachment)) {
+            return Err(Error::unsupported("stencil attachment unavailable"));
+        }
+        // SAFETY: the checked selector returns the stencil attachment descriptor.
+        let attachment: Retained<AnyObject> =
+            unsafe { msg_send![self.as_inner(), stencilAttachment] };
+        set_render_attachment_subresource(&attachment, texture, level, slice)
+    }
+
+    /// Loads and stores a stencil attachment with a supported stencil format.
+    pub fn set_stencil_attachment_load(&self, texture: &Texture) -> Result<(), Error> {
+        if !matches!(
+            texture.pixel_format(),
+            crate::metal::PixelFormat::STENCIL8 | crate::metal::PixelFormat::DEPTH32_FLOAT_STENCIL8
+        ) {
+            return Err(Error::invalid_argument(
+                "stencil attachment must use Stencil8 or Depth32Float_Stencil8",
+            ));
+        }
+        let descriptor = self.as_inner();
+        if !descriptor.responds_to(sel!(stencilAttachment)) {
+            return Err(Error::unsupported("MTL4 stencil attachment unavailable"));
+        }
+        // SAFETY: the checked selector returns a stencil attachment descriptor.
+        let attachment: Retained<AnyObject> = unsafe { msg_send![descriptor, stencilAttachment] };
+        for selector in [
+            sel!(setTexture:),
+            sel!(setLevel:),
+            sel!(setSlice:),
+            sel!(setLoadAction:),
+            sel!(setStoreAction:),
+        ] {
+            if !attachment.responds_to(selector) {
+                return Err(Error::unsupported(
+                    "MTL4 stencil attachment setter unavailable",
+                ));
+            }
+        }
+        // SAFETY: checked selectors use a live texture and the SDK-declared integer enums.
+        unsafe {
+            let _: () = msg_send![&*attachment, setTexture: texture.as_any_object()];
+            let _: () = msg_send![&*attachment, setLevel: 0usize];
+            let _: () = msg_send![&*attachment, setSlice: 0usize];
+            let _: () = msg_send![&*attachment, setLoadAction: MTLLoadAction::Load];
+            let _: () = msg_send![&*attachment, setStoreAction: MTLStoreAction::Store];
+        }
+        Ok(())
+    }
+
+    /// Clears and stores a stencil attachment.
+    pub fn set_stencil_attachment_clear(&self, texture: &Texture, clear: u32) -> Result<(), Error> {
+        self.set_stencil_attachment_load(texture)?;
+        // SAFETY: the load method checked the descriptor's stencil getter.
+        let attachment: Retained<AnyObject> =
+            unsafe { msg_send![self.as_inner(), stencilAttachment] };
+        if !attachment.responds_to(sel!(setClearStencil:)) {
+            return Err(Error::unsupported("MTL4 stencil clear setter unavailable"));
+        }
+        // SAFETY: the selector is checked and clearStencil uses the SDK's uint32 ABI.
+        unsafe {
+            let _: () = msg_send![&*attachment, setClearStencil: clear];
+            let _: () = msg_send![&*attachment, setLoadAction: MTLLoadAction::Clear];
+        }
+        Ok(())
+    }
+
     /// Loads and stores an existing color attachment.
     pub fn set_color_attachment_load(&self, index: usize, texture: &Texture) -> Result<(), Error> {
         self.set_color_attachment(index, texture, ClearColor::new(0.0, 0.0, 0.0, 0.0))?;
@@ -1303,9 +1376,13 @@ impl metal4::RenderPassDescriptor {
 
     /// Loads and stores an existing Depth32Float attachment.
     pub fn set_depth32_attachment_load(&self, texture: &Texture) -> Result<(), Error> {
-        if texture.pixel_format() != crate::metal::PixelFormat::DEPTH32_FLOAT {
+        if !matches!(
+            texture.pixel_format(),
+            crate::metal::PixelFormat::DEPTH32_FLOAT
+                | crate::metal::PixelFormat::DEPTH32_FLOAT_STENCIL8
+        ) {
             return Err(Error::invalid_argument(
-                "depth attachment must use Depth32Float",
+                "depth attachment must use Depth32Float or Depth32Float_Stencil8",
             ));
         }
         let descriptor = self.as_inner();

@@ -670,6 +670,32 @@ impl RenderPassDescriptor {
             .map_err(Error::from_ffi)
     }
 
+    /// Selects the mip and array slice of the texture bound to the stencil attachment.
+    pub fn set_stencil_attachment_subresource(
+        &self,
+        texture: &Texture,
+        level: usize,
+        slice: usize,
+    ) -> Result<(), Error> {
+        self.inner
+            .set_stencil_attachment_subresource(&texture.inner, level, slice)
+            .map_err(Error::from_ffi)
+    }
+
+    /// Loads and stores a Stencil8 or Depth32Float_Stencil8 attachment.
+    pub fn set_stencil_attachment_load(&self, texture: &Texture) -> Result<(), Error> {
+        self.inner
+            .set_stencil_attachment_load(&texture.inner)
+            .map_err(Error::from_ffi)
+    }
+
+    /// Clears and stores a Stencil8 or Depth32Float_Stencil8 attachment.
+    pub fn set_stencil_attachment_clear(&self, texture: &Texture, clear: u32) -> Result<(), Error> {
+        self.inner
+            .set_stencil_attachment_clear(&texture.inner, clear)
+            .map_err(Error::from_ffi)
+    }
+
     /// Loads and stores an existing color attachment.
     pub fn set_color_attachment_load(&self, index: usize, texture: &Texture) -> Result<(), Error> {
         self.inner

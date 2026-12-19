@@ -58,6 +58,8 @@ fn metal4_render_attachment_subresources_validate_the_bound_texture() {
     let color = make_texture(PixelFormat::RGBA8_UNORM);
     let other = make_texture(PixelFormat::RGBA8_UNORM);
     let depth = make_texture(PixelFormat::DEPTH32_FLOAT);
+    let stencil = make_texture(PixelFormat::STENCIL8);
+    let combined = make_texture(PixelFormat::DEPTH32_FLOAT_STENCIL8);
     let pass = metal_rust::metal4::RenderPassDescriptor::new().unwrap();
     pass.set_color_attachment(0, &color, ClearColor::new(0.0, 0.0, 0.0, 1.0))
         .unwrap();
@@ -89,6 +91,31 @@ fn metal4_render_attachment_subresources_validate_the_bound_texture() {
             .kind(),
         ErrorKind::InvalidArgument
     );
+    pass.set_stencil_attachment_clear(&stencil, 17).unwrap();
+    pass.set_stencil_attachment_subresource(&stencil, 1, 1)
+        .unwrap();
+    assert_eq!(
+        pass.set_stencil_attachment_subresource(&combined, 1, 1)
+            .unwrap_err()
+            .kind(),
+        ErrorKind::InvalidArgument
+    );
+    assert_eq!(
+        pass.set_stencil_attachment_subresource(&stencil, 0, 2)
+            .unwrap_err()
+            .kind(),
+        ErrorKind::InvalidArgument
+    );
+    assert_eq!(
+        pass.set_stencil_attachment_load(&color).unwrap_err().kind(),
+        ErrorKind::InvalidArgument
+    );
+    pass.set_depth32_attachment_clear(&combined, 1.0).unwrap();
+    pass.set_stencil_attachment_load(&combined).unwrap();
+    pass.set_depth_attachment_subresource(&combined, 1, 1)
+        .unwrap();
+    pass.set_stencil_attachment_subresource(&combined, 1, 1)
+        .unwrap();
 }
 
 #[test]
@@ -3858,12 +3885,12 @@ fn run_metal4_gpu_generated_indirect_command_buffer_range(
 
         let pixels = readback.read(0, 64).unwrap();
         assert_eq!(
-            &pixels[(1 * 4 + 0) * 4..(1 * 4 + 0) * 4 + 4],
+            &pixels[16..20],
             left,
             "left viewport for visibility flags {flags:?}"
         );
         assert_eq!(
-            &pixels[(1 * 4 + 3) * 4..(1 * 4 + 3) * 4 + 4],
+            &pixels[28..32],
             right,
             "right viewport for visibility flags {flags:?}"
         );
