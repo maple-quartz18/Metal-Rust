@@ -634,6 +634,31 @@ impl StitchedFunctionDescriptor {
 }
 
 impl RenderPassDescriptor {
+    /// Selects the mip and array slice of the texture already bound to a color attachment.
+    pub fn set_color_attachment_subresource(
+        &self,
+        index: usize,
+        texture: &Texture,
+        level: usize,
+        slice: usize,
+    ) -> Result<(), Error> {
+        self.inner
+            .set_color_attachment_subresource(index, &texture.inner, level, slice)
+            .map_err(Error::from_ffi)
+    }
+
+    /// Selects the mip and array slice of the texture already bound to the depth attachment.
+    pub fn set_depth_attachment_subresource(
+        &self,
+        texture: &Texture,
+        level: usize,
+        slice: usize,
+    ) -> Result<(), Error> {
+        self.inner
+            .set_depth_attachment_subresource(&texture.inner, level, slice)
+            .map_err(Error::from_ffi)
+    }
+
     /// Loads and stores an existing color attachment.
     pub fn set_color_attachment_load(&self, index: usize, texture: &Texture) -> Result<(), Error> {
         self.inner

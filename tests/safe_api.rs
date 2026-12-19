@@ -36,6 +36,62 @@ assert_not_impl_any!(metal_rust::Texture: Send, Sync);
 assert_not_impl_any!(metal_rust::CommandBuffer: Send, Sync);
 
 #[test]
+fn metal4_render_attachment_subresources_validate_the_bound_texture() {
+    let Some(device) = Device::system_default() else {
+        skipped("no Metal device");
+        return;
+    };
+    let make_texture = |format| {
+        let desc = TextureDescriptor::new_2d(
+            format,
+            4,
+            4,
+            ResourceOptions::PRIVATE,
+            TextureUsage::RENDER_TARGET,
+        )
+        .unwrap();
+        desc.set_texture_type(metal_rust::metal::TextureType::D2Array);
+        desc.set_array_length(2).unwrap();
+        desc.set_mipmap_level_count(3).unwrap();
+        device.new_texture(&desc).unwrap()
+    };
+    let color = make_texture(PixelFormat::RGBA8_UNORM);
+    let other = make_texture(PixelFormat::RGBA8_UNORM);
+    let depth = make_texture(PixelFormat::DEPTH32_FLOAT);
+    let pass = metal_rust::metal4::RenderPassDescriptor::new().unwrap();
+    pass.set_color_attachment(0, &color, ClearColor::new(0.0, 0.0, 0.0, 1.0))
+        .unwrap();
+    pass.set_color_attachment_subresource(0, &color, 1, 1)
+        .unwrap();
+    assert_eq!(
+        pass.set_color_attachment_subresource(0, &other, 1, 1)
+            .unwrap_err()
+            .kind(),
+        ErrorKind::InvalidArgument
+    );
+    assert_eq!(
+        pass.set_color_attachment_subresource(0, &color, 3, 0)
+            .unwrap_err()
+            .kind(),
+        ErrorKind::InvalidArgument
+    );
+    assert_eq!(
+        pass.set_color_attachment_subresource(0, &color, 0, 2)
+            .unwrap_err()
+            .kind(),
+        ErrorKind::InvalidArgument
+    );
+    pass.set_depth32_attachment_clear(&depth, 1.0).unwrap();
+    pass.set_depth_attachment_subresource(&depth, 1, 1).unwrap();
+    assert_eq!(
+        pass.set_depth_attachment_subresource(&depth, 0, 2)
+            .unwrap_err()
+            .kind(),
+        ErrorKind::InvalidArgument
+    );
+}
+
+#[test]
 fn checked_value_constructors_are_stable() {
     fn assert_owned_clone<T: Clone>() {}
 

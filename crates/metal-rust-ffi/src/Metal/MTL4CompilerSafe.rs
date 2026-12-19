@@ -1202,7 +1202,89 @@ impl metal4::StitchedFunctionDescriptor {
     }
 }
 
+fn set_render_attachment_subresource(
+    attachment: &AnyObject,
+    texture: &Texture,
+    level: usize,
+    slice: usize,
+) -> Result<(), Error> {
+    use crate::metal::TextureType;
+    let (_, layers, levels, _) = texture.layout();
+    let valid_slice = match texture.texture_type()? {
+        TextureType::D2 | TextureType::D2Multisample => slice == 0,
+        TextureType::D2Array | TextureType::D2MultisampleArray => slice < layers,
+        _ => false,
+    };
+    if level >= levels || !valid_slice {
+        return Err(Error::invalid_argument(
+            "invalid 2D render attachment subresource",
+        ));
+    }
+    for selector in [sel!(texture), sel!(setLevel:), sel!(setSlice:)] {
+        if !attachment.responds_to(selector) {
+            return Err(Error::unsupported(
+                "render attachment subresource selector unavailable",
+            ));
+        }
+    }
+    // SAFETY: the checked getter returns the attachment's nullable Metal texture.
+    let bound: Option<Retained<AnyObject>> = unsafe { msg_send![attachment, texture] };
+    if !bound
+        .as_ref()
+        .is_some_and(|bound| std::ptr::eq(&**bound, texture.as_any_object()))
+    {
+        return Err(Error::invalid_argument("attachment texture does not match"));
+    }
+    // SAFETY: both setters were checked, values are in bounds, and NSUInteger is usize.
+    unsafe {
+        let _: () = msg_send![attachment, setLevel: level];
+        let _: () = msg_send![attachment, setSlice: slice];
+    }
+    Ok(())
+}
+
 impl metal4::RenderPassDescriptor {
+    /// Selects a mip and array slice of the texture already bound to a color attachment.
+    pub fn set_color_attachment_subresource(
+        &self,
+        index: usize,
+        texture: &Texture,
+        level: usize,
+        slice: usize,
+    ) -> Result<(), Error> {
+        if index >= 8 || !self.as_inner().responds_to(sel!(colorAttachments)) {
+            return Err(Error::invalid_argument(
+                "invalid Metal 4 color attachment index",
+            ));
+        }
+        // SAFETY: the checked selector returns the attachment descriptor array.
+        let attachments: Retained<AnyObject> =
+            unsafe { msg_send![self.as_inner(), colorAttachments] };
+        if !attachments.responds_to(sel!(objectAtIndexedSubscript:)) {
+            return Err(Error::unsupported("color attachment indexing unavailable"));
+        }
+        // SAFETY: Metal has eight color slots and index is checked above.
+        let attachment: Retained<AnyObject> =
+            unsafe { msg_send![&*attachments, objectAtIndexedSubscript: index] };
+        set_render_attachment_subresource(&attachment, texture, level, slice)
+    }
+
+    /// Selects a mip and array slice of the texture already bound to the depth attachment.
+    pub fn set_depth_attachment_subresource(
+        &self,
+        texture: &Texture,
+        level: usize,
+        slice: usize,
+    ) -> Result<(), Error> {
+        if !self.as_inner().responds_to(sel!(depthAttachment)) {
+            return Err(Error::unsupported("depth attachment unavailable"));
+        }
+        // SAFETY: the checked selector returns the depth attachment descriptor.
+        let attachment: Retained<AnyObject> =
+            unsafe { msg_send![self.as_inner(), depthAttachment] };
+        set_render_attachment_subresource(&attachment, texture, level, slice)
+    }
+
     /// Loads and stores an existing color attachment.
     pub fn set_color_attachment_load(&self, index: usize, texture: &Texture) -> Result<(), Error> {
         self.set_color_attachment(index, texture, ClearColor::new(0.0, 0.0, 0.0, 0.0))?;
