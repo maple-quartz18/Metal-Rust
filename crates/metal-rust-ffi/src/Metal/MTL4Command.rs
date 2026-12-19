@@ -588,6 +588,7 @@ impl AvailableCommandBuffer {
             active_encoder: false,
             allocator: allocator.clone(),
             retained_resources: std::cell::RefCell::new(Vec::new()),
+            argument_tables: std::cell::RefCell::new(Vec::new()),
             _thread_bound: crate::ThreadBound::new(),
         })
     }
@@ -621,6 +622,7 @@ pub struct RecordingCommandBuffer {
     active_encoder: bool,
     allocator: metal4::CommandAllocator,
     retained_resources: std::cell::RefCell<Vec<Retained<AnyObject>>>,
+    argument_tables: std::cell::RefCell<Vec<super::Mtl4ArgumentTable>>,
     _thread_bound: crate::ThreadBound,
 }
 
@@ -889,6 +891,7 @@ impl RecordingCommandBuffer {
             submission_id: self.submission_id,
             allocator: self.allocator,
             retained_resources: self.retained_resources.into_inner(),
+            argument_tables: self.argument_tables.into_inner(),
             _thread_bound: crate::ThreadBound::new(),
         })
     }
@@ -900,6 +903,7 @@ pub struct EndedCommandBuffer {
     submission_id: u64,
     allocator: metal4::CommandAllocator,
     retained_resources: Vec<Retained<AnyObject>>,
+    argument_tables: Vec<super::Mtl4ArgumentTable>,
     _thread_bound: crate::ThreadBound,
 }
 
@@ -1744,6 +1748,14 @@ impl RecordingComputeEncoder<'_> {
         if let Some(table) = table {
             self.recording
                 .retain_object(table.as_generated().as_inner());
+            self.recording
+                .argument_tables
+                .borrow_mut()
+                .push(table.clone());
+            self.recording
+                .retained_resources
+                .borrow_mut()
+                .extend(table.retained_bindings());
         }
         Ok(())
     }
@@ -2309,6 +2321,14 @@ impl RecordingRenderEncoder<'_> {
         if let Some(table) = table {
             self.recording
                 .retain_object(table.as_generated().as_inner());
+            self.recording
+                .argument_tables
+                .borrow_mut()
+                .push(table.clone());
+            self.recording
+                .retained_resources
+                .borrow_mut()
+                .extend(table.retained_bindings());
         }
         Ok(())
     }
@@ -3088,7 +3108,16 @@ impl metal4::CommandQueue {
         // Metal 4 does not retain command allocators for in-flight work. Keep
         // each allocator and command buffer alive independently of the Rust
         // submission token, including when that token is dropped immediately.
-        let keepalive_objects: Vec<&AnyObject> = buffers
+        let table_bindings: Vec<_> = buffers
+            .iter()
+            .flat_map(|buffer| {
+                buffer
+                    .argument_tables
+                    .iter()
+                    .flat_map(|table| table.retained_bindings())
+            })
+            .collect();
+        let mut keepalive_objects: Vec<&AnyObject> = buffers
             .iter()
             .flat_map(|buffer| {
                 [buffer.inner.as_inner(), buffer.allocator.as_inner()]
@@ -3096,6 +3125,7 @@ impl metal4::CommandQueue {
                     .chain(buffer.retained_resources.iter().map(|object| &**object))
             })
             .collect();
+        keepalive_objects.extend(table_bindings.iter().map(|object| &**object));
         let keepalive = NSArray::from_slice(&keepalive_objects);
         let object = self.as_inner();
         // The exposed options currently have no configurable properties or
@@ -3877,6 +3907,42 @@ impl metal4::ComputeCommandEncoder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn argument_table_keeps_bound_and_replaced_resources_for_recording() {
+        let device = crate::Device::system_default().expect("Metal device");
+        let allocator = device.new_mtl4_command_allocator().unwrap();
+        let mut descriptor = super::super::Mtl4ArgumentTableDescriptor::new();
+        descriptor.set_max_buffer_bind_count(1).unwrap();
+        let table = device.new_mtl4_argument_table(&descriptor).unwrap();
+        let first = device
+            .new_buffer(16, super::super::ResourceOptions::ResourceStorageModeShared)
+            .unwrap();
+        let second = device
+            .new_buffer(16, super::super::ResourceOptions::ResourceStorageModeShared)
+            .unwrap();
+        let weak_first = objc2::rc::Weak::new(first.as_any_object());
+        let weak_second = objc2::rc::Weak::new(second.as_any_object());
+        table.set_buffer(&first, 0, 0).unwrap();
+        let mut recording = device
+            .new_mtl4_command_buffer()
+            .unwrap()
+            .begin(&allocator, None)
+            .unwrap();
+        let encoder = recording.compute_encoder().unwrap();
+        encoder.set_argument_table(Some(&table)).unwrap();
+        encoder.end().unwrap();
+        table.set_buffer(&second, 0, 0).unwrap();
+        drop(first);
+        drop(second);
+        drop(table);
+        let ended = recording.end().unwrap();
+        assert!(weak_first.load().is_some());
+        assert!(weak_second.load().is_some());
+        drop(ended);
+        assert!(weak_first.load().is_none());
+        assert!(weak_second.load().is_none());
+    }
 
     #[test]
     fn encoded_buffer_fill_retains_buffer_until_command_is_discarded() {

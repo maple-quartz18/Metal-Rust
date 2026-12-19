@@ -8,10 +8,12 @@ use objc2::runtime::AnyObject;
 use objc2::{msg_send, sel};
 use objc2_foundation::{NSError, NSString};
 use objc2_metal::MTLResourceID;
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 const MAX_BUFFER_BIND_COUNT: usize = 31;
 const MAX_TEXTURE_BIND_COUNT: usize = 128;
 const MAX_SAMPLER_BIND_COUNT: usize = 16;
+type RetainedBindings = Rc<RefCell<HashMap<(u8, usize), Retained<AnyObject>>>>;
 
 fn require_selector(
     object: &AnyObject,
@@ -164,6 +166,7 @@ pub struct ArgumentTable {
     max_texture_bind_count: usize,
     max_sampler_state_bind_count: usize,
     support_attribute_strides: bool,
+    bindings: RetainedBindings,
 }
 
 /// A typed Metal resource accepted by an argument-table buffer slot.
@@ -218,11 +221,22 @@ impl Device {
             max_texture_bind_count: descriptor.max_texture_bind_count,
             max_sampler_state_bind_count: descriptor.max_sampler_state_bind_count,
             support_attribute_strides: descriptor.support_attribute_strides,
+            bindings: Rc::new(RefCell::new(HashMap::new())),
         })
     }
 }
 
 impl ArgumentTable {
+    fn retain_binding(&self, kind: u8, index: usize, object: &AnyObject) {
+        // SAFETY: object is a live, typed Metal object for this synchronous call.
+        let owned = unsafe { Retained::retain(std::ptr::from_ref(object).cast_mut()) }
+            .expect("valid Objective-C reference");
+        self.bindings.borrow_mut().insert((kind, index), owned);
+    }
+
+    pub(crate) fn retained_bindings(&self) -> Vec<Retained<AnyObject>> {
+        self.bindings.borrow().values().cloned().collect()
+    }
     #[allow(dead_code)]
     pub(crate) const fn as_generated(&self) -> &metal4::ArgumentTable {
         &self.inner
@@ -307,6 +321,7 @@ impl ArgumentTable {
         unsafe {
             let _: () = msg_send![self.inner.as_inner(), setAddress: address, atIndex: index];
         }
+        self.retain_binding(0, index, buffer.as_any_object());
         Ok(())
     }
 
@@ -348,6 +363,7 @@ impl ArgumentTable {
         unsafe {
             let _: () = msg_send![self.inner.as_inner(), setAddress: address, attributeStride: stride, atIndex: index];
         }
+        self.retain_binding(0, index, buffer.as_any_object());
         Ok(())
     }
 
@@ -390,6 +406,7 @@ impl ArgumentTable {
         unsafe {
             let _: () = msg_send![self.inner.as_inner(), setResource: id, atBufferIndex: index];
         }
+        self.retain_binding(0, index, object);
         Ok(())
     }
 
@@ -437,6 +454,7 @@ impl ArgumentTable {
         unsafe {
             let _: () = msg_send![self.inner.as_inner(), setTexture: id, atIndex: index];
         }
+        self.retain_binding(1, index, texture.as_any_object());
         Ok(())
     }
 
@@ -475,6 +493,7 @@ impl ArgumentTable {
         unsafe {
             let _: () = msg_send![self.inner.as_inner(), setSamplerState: id, atIndex: index];
         }
+        self.retain_binding(2, index, sampler.as_inner());
         Ok(())
     }
 
