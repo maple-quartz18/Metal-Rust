@@ -1203,6 +1203,57 @@ impl metal4::StitchedFunctionDescriptor {
 }
 
 impl metal4::RenderPassDescriptor {
+    /// Loads and stores an existing color attachment.
+    pub fn set_color_attachment_load(&self, index: usize, texture: &Texture) -> Result<(), Error> {
+        self.set_color_attachment(index, texture, ClearColor::new(0.0, 0.0, 0.0, 0.0))?;
+        // SAFETY: set_color_attachment validated the array and index, and retained
+        // the attachment through this setter call.
+        let attachments: Retained<AnyObject> =
+            unsafe { msg_send![self.as_inner(), colorAttachments] };
+        let attachment: Retained<AnyObject> =
+            unsafe { msg_send![&*attachments, objectAtIndexedSubscript: index] };
+        // SAFETY: set_color_attachment checked this selector and the enum matches Metal's ABI.
+        unsafe {
+            let _: () = msg_send![&*attachment, setLoadAction: MTLLoadAction::Load];
+        }
+        Ok(())
+    }
+
+    /// Loads and stores an existing Depth32Float attachment.
+    pub fn set_depth32_attachment_load(&self, texture: &Texture) -> Result<(), Error> {
+        if texture.pixel_format() != crate::metal::PixelFormat::DEPTH32_FLOAT {
+            return Err(Error::invalid_argument(
+                "depth attachment must use Depth32Float",
+            ));
+        }
+        let descriptor = self.as_inner();
+        if !descriptor.responds_to(sel!(depthAttachment)) {
+            return Err(Error::unsupported(
+                "MTL4RenderPassDescriptor depth attachment is unavailable",
+            ));
+        }
+        // SAFETY: the selector is checked and the SDK declares an attachment descriptor.
+        let attachment: Retained<AnyObject> = unsafe { msg_send![descriptor, depthAttachment] };
+        for selector in [
+            sel!(setTexture:),
+            sel!(setLoadAction:),
+            sel!(setStoreAction:),
+        ] {
+            if !attachment.responds_to(selector) {
+                return Err(Error::unsupported(
+                    "MTL4 depth attachment setter is unavailable",
+                ));
+            }
+        }
+        // SAFETY: setters are checked; texture and the load/store enums match the SDK ABI.
+        unsafe {
+            let _: () = msg_send![&*attachment, setTexture: texture.as_any_object()];
+            let _: () = msg_send![&*attachment, setLoadAction: MTLLoadAction::Load];
+            let _: () = msg_send![&*attachment, setStoreAction: MTLStoreAction::Store];
+        }
+        Ok(())
+    }
+
     /// Sets a checked color attachment using a clear load and store action.
     pub fn set_color_attachment(
         &self,
