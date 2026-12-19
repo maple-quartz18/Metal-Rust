@@ -2874,9 +2874,11 @@ impl Metal4CommandQueue {
     /// Retains a native Metal 4 queue for ordered backend interoperation.
     ///
     /// # Safety
-    /// The queue must be live, remain on its owning thread, belong to the
-    /// originating device, and all submissions and drawable operations must
-    /// be coordinated with its other users.
+    /// The queue must be live, belong to the originating device, and all
+    /// submissions and drawable operations must be coordinated with its other
+    /// users. The returned thread-bound wrapper must stay on the thread where
+    /// it is constructed; the native MTL4CommandQueue may be retained and
+    /// imported by another thread under the same ordering contract.
     #[doc(hidden)]
     #[must_use]
     pub unsafe fn from_mtl4_command_queue(queue: &ProtocolObject<dyn MTL4CommandQueue>) -> Self {
@@ -2890,8 +2892,9 @@ impl Metal4CommandQueue {
     /// Borrows the native queue for coordinated backend interoperation.
     ///
     /// # Safety
-    /// The caller must preserve the queue's owning thread and device, retain
-    /// it before this wrapper is dropped, and coordinate all GPU operations.
+    /// The caller must use this wrapper on its owning thread, retain the
+    /// native queue before this wrapper is dropped, preserve its device, and
+    /// coordinate all GPU operations across native queue users.
     #[doc(hidden)]
     #[must_use]
     pub unsafe fn as_mtl4_command_queue(&self) -> &ProtocolObject<dyn MTL4CommandQueue> {
