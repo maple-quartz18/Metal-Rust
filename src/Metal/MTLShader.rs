@@ -412,6 +412,16 @@ pub struct RenderPipelineState {
 }
 
 impl RenderPipelineState {
+    /// Reconstructs the safe owner for a render pipeline imported through the
+    /// audited `metal-rust-ffi` interoperability boundary.
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn from_ffi_render_pipeline_state(
+        inner: metal_rust_ffi::RenderPipelineState,
+    ) -> Self {
+        Self { inner }
+    }
+
     /// Returns the maximum threadgroup size reported by Metal.
     #[must_use]
     pub fn max_total_threads_per_threadgroup(&self) -> usize {
