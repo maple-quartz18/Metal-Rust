@@ -34350,6 +34350,72 @@ pub mod metal4_fx {
             }
             Ok(())
         }
+        /// Reads `MTL4FX::FrameInterpolator::worldToViewMatrix` through the aligned SIMD ABI bridge.
+        pub fn world_to_view_matrix(&self) -> Result<crate::Matrix4x4, FrameworkError> {
+            if !self.responds_to(sel!(worldToViewMatrix)) {
+                return Err(FrameworkError::unsupported(
+                    "MTL4FX::FrameInterpolator::worldToViewMatrix is unavailable",
+                ));
+            }
+            let value = crate::metal_fx::matrix::world_to_view(&self._inner);
+            if !value.is_finite() {
+                return Err(FrameworkError::unsupported(
+                    "MetalFX returned a non-finite matrix",
+                ));
+            }
+            Ok(value)
+        }
+        /// Writes `MTL4FX::FrameInterpolator::setWorldToViewMatrix` through the aligned SIMD ABI bridge.
+        pub fn set_world_to_view_matrix(
+            &self,
+            value: crate::Matrix4x4,
+        ) -> Result<(), FrameworkError> {
+            if !value.is_finite() {
+                return Err(FrameworkError::invalid_argument(
+                    "matrix components must be finite",
+                ));
+            }
+            if !self.responds_to(sel!(setWorldToViewMatrix:)) {
+                return Err(FrameworkError::unsupported(
+                    "MTL4FX::FrameInterpolator::setWorldToViewMatrix is unavailable",
+                ));
+            }
+            crate::metal_fx::matrix::set_world_to_view(&self._inner, value);
+            Ok(())
+        }
+        /// Reads `MTL4FX::FrameInterpolator::viewToClipMatrix` through the aligned SIMD ABI bridge.
+        pub fn view_to_clip_matrix(&self) -> Result<crate::Matrix4x4, FrameworkError> {
+            if !self.responds_to(sel!(viewToClipMatrix)) {
+                return Err(FrameworkError::unsupported(
+                    "MTL4FX::FrameInterpolator::viewToClipMatrix is unavailable",
+                ));
+            }
+            let value = crate::metal_fx::matrix::view_to_clip(&self._inner);
+            if !value.is_finite() {
+                return Err(FrameworkError::unsupported(
+                    "MetalFX returned a non-finite matrix",
+                ));
+            }
+            Ok(value)
+        }
+        /// Writes `MTL4FX::FrameInterpolator::setViewToClipMatrix` through the aligned SIMD ABI bridge.
+        pub fn set_view_to_clip_matrix(
+            &self,
+            value: crate::Matrix4x4,
+        ) -> Result<(), FrameworkError> {
+            if !value.is_finite() {
+                return Err(FrameworkError::invalid_argument(
+                    "matrix components must be finite",
+                ));
+            }
+            if !self.responds_to(sel!(setViewToClipMatrix:)) {
+                return Err(FrameworkError::unsupported(
+                    "MTL4FX::FrameInterpolator::setViewToClipMatrix is unavailable",
+                ));
+            }
+            crate::metal_fx::matrix::set_view_to_clip(&self._inner, value);
+            Ok(())
+        }
     }
     owned_object!(SpatialScaler, "MTL4FX::SpatialScaler");
     impl SpatialScaler {
@@ -36786,6 +36852,72 @@ pub mod metal_fx {
             }
             Ok(())
         }
+        /// Reads `MTLFX::FrameInterpolator::worldToViewMatrix` through the aligned SIMD ABI bridge.
+        pub fn world_to_view_matrix(&self) -> Result<crate::Matrix4x4, FrameworkError> {
+            if !self.responds_to(sel!(worldToViewMatrix)) {
+                return Err(FrameworkError::unsupported(
+                    "MTLFX::FrameInterpolator::worldToViewMatrix is unavailable",
+                ));
+            }
+            let value = crate::metal_fx::matrix::world_to_view(&self._inner);
+            if !value.is_finite() {
+                return Err(FrameworkError::unsupported(
+                    "MetalFX returned a non-finite matrix",
+                ));
+            }
+            Ok(value)
+        }
+        /// Writes `MTLFX::FrameInterpolator::setWorldToViewMatrix` through the aligned SIMD ABI bridge.
+        pub fn set_world_to_view_matrix(
+            &self,
+            value: crate::Matrix4x4,
+        ) -> Result<(), FrameworkError> {
+            if !value.is_finite() {
+                return Err(FrameworkError::invalid_argument(
+                    "matrix components must be finite",
+                ));
+            }
+            if !self.responds_to(sel!(setWorldToViewMatrix:)) {
+                return Err(FrameworkError::unsupported(
+                    "MTLFX::FrameInterpolator::setWorldToViewMatrix is unavailable",
+                ));
+            }
+            crate::metal_fx::matrix::set_world_to_view(&self._inner, value);
+            Ok(())
+        }
+        /// Reads `MTLFX::FrameInterpolator::viewToClipMatrix` through the aligned SIMD ABI bridge.
+        pub fn view_to_clip_matrix(&self) -> Result<crate::Matrix4x4, FrameworkError> {
+            if !self.responds_to(sel!(viewToClipMatrix)) {
+                return Err(FrameworkError::unsupported(
+                    "MTLFX::FrameInterpolator::viewToClipMatrix is unavailable",
+                ));
+            }
+            let value = crate::metal_fx::matrix::view_to_clip(&self._inner);
+            if !value.is_finite() {
+                return Err(FrameworkError::unsupported(
+                    "MetalFX returned a non-finite matrix",
+                ));
+            }
+            Ok(value)
+        }
+        /// Writes `MTLFX::FrameInterpolator::setViewToClipMatrix` through the aligned SIMD ABI bridge.
+        pub fn set_view_to_clip_matrix(
+            &self,
+            value: crate::Matrix4x4,
+        ) -> Result<(), FrameworkError> {
+            if !value.is_finite() {
+                return Err(FrameworkError::invalid_argument(
+                    "matrix components must be finite",
+                ));
+            }
+            if !self.responds_to(sel!(setViewToClipMatrix:)) {
+                return Err(FrameworkError::unsupported(
+                    "MTLFX::FrameInterpolator::setViewToClipMatrix is unavailable",
+                ));
+            }
+            crate::metal_fx::matrix::set_view_to_clip(&self._inner, value);
+            Ok(())
+        }
     }
     owned_object!(FrameInterpolatorBase, "MTLFX::FrameInterpolatorBase");
     impl FrameInterpolatorBase {
@@ -37863,6 +37995,72 @@ pub mod metal_fx {
             unsafe {
                 let _: () = msg_send![&*self._inner, setShouldResetHistory: value];
             }
+            Ok(())
+        }
+        /// Reads `MTLFX::FrameInterpolatorBase::worldToViewMatrix` through the aligned SIMD ABI bridge.
+        pub fn world_to_view_matrix(&self) -> Result<crate::Matrix4x4, FrameworkError> {
+            if !self.responds_to(sel!(worldToViewMatrix)) {
+                return Err(FrameworkError::unsupported(
+                    "MTLFX::FrameInterpolatorBase::worldToViewMatrix is unavailable",
+                ));
+            }
+            let value = crate::metal_fx::matrix::world_to_view(&self._inner);
+            if !value.is_finite() {
+                return Err(FrameworkError::unsupported(
+                    "MetalFX returned a non-finite matrix",
+                ));
+            }
+            Ok(value)
+        }
+        /// Writes `MTLFX::FrameInterpolatorBase::setWorldToViewMatrix` through the aligned SIMD ABI bridge.
+        pub fn set_world_to_view_matrix(
+            &self,
+            value: crate::Matrix4x4,
+        ) -> Result<(), FrameworkError> {
+            if !value.is_finite() {
+                return Err(FrameworkError::invalid_argument(
+                    "matrix components must be finite",
+                ));
+            }
+            if !self.responds_to(sel!(setWorldToViewMatrix:)) {
+                return Err(FrameworkError::unsupported(
+                    "MTLFX::FrameInterpolatorBase::setWorldToViewMatrix is unavailable",
+                ));
+            }
+            crate::metal_fx::matrix::set_world_to_view(&self._inner, value);
+            Ok(())
+        }
+        /// Reads `MTLFX::FrameInterpolatorBase::viewToClipMatrix` through the aligned SIMD ABI bridge.
+        pub fn view_to_clip_matrix(&self) -> Result<crate::Matrix4x4, FrameworkError> {
+            if !self.responds_to(sel!(viewToClipMatrix)) {
+                return Err(FrameworkError::unsupported(
+                    "MTLFX::FrameInterpolatorBase::viewToClipMatrix is unavailable",
+                ));
+            }
+            let value = crate::metal_fx::matrix::view_to_clip(&self._inner);
+            if !value.is_finite() {
+                return Err(FrameworkError::unsupported(
+                    "MetalFX returned a non-finite matrix",
+                ));
+            }
+            Ok(value)
+        }
+        /// Writes `MTLFX::FrameInterpolatorBase::setViewToClipMatrix` through the aligned SIMD ABI bridge.
+        pub fn set_view_to_clip_matrix(
+            &self,
+            value: crate::Matrix4x4,
+        ) -> Result<(), FrameworkError> {
+            if !value.is_finite() {
+                return Err(FrameworkError::invalid_argument(
+                    "matrix components must be finite",
+                ));
+            }
+            if !self.responds_to(sel!(setViewToClipMatrix:)) {
+                return Err(FrameworkError::unsupported(
+                    "MTLFX::FrameInterpolatorBase::setViewToClipMatrix is unavailable",
+                ));
+            }
+            crate::metal_fx::matrix::set_view_to_clip(&self._inner, value);
             Ok(())
         }
     }

@@ -79,6 +79,18 @@ CUSTOM_STATIC_DEVICE_SELECTORS = {
 }
 
 MATRIX_PROPERTIES = {
+    "MTL4FX::FrameInterpolator": [
+        ("worldToViewMatrix", "world_to_view_matrix", "setWorldToViewMatrix", "world_to_view", "set_world_to_view"),
+        ("viewToClipMatrix", "view_to_clip_matrix", "setViewToClipMatrix", "view_to_clip", "set_view_to_clip"),
+    ],
+    "MTLFX::FrameInterpolator": [
+        ("worldToViewMatrix", "world_to_view_matrix", "setWorldToViewMatrix", "world_to_view", "set_world_to_view"),
+        ("viewToClipMatrix", "view_to_clip_matrix", "setViewToClipMatrix", "view_to_clip", "set_view_to_clip"),
+    ],
+    "MTLFX::FrameInterpolatorBase": [
+        ("worldToViewMatrix", "world_to_view_matrix", "setWorldToViewMatrix", "world_to_view", "set_world_to_view"),
+        ("viewToClipMatrix", "view_to_clip_matrix", "setViewToClipMatrix", "view_to_clip", "set_view_to_clip"),
+    ],
     "MTLFX::TemporalDenoisedScalerBase": [
         ("worldToViewMatrix", "world_to_view_matrix", "setWorldToViewMatrix", "world_to_view", "set_world_to_view"),
         ("viewToClipMatrix", "view_to_clip_matrix", "setViewToClipMatrix", "view_to_clip", "set_view_to_clip"),
