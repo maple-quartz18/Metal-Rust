@@ -118,6 +118,10 @@ AUDITED_FFI_UNSAFE_METHODS: dict[tuple[str, str], tuple[str, str]] = {
         "Metal/MTLShader.rs",
         "pubunsafefnfrom_mtl_render_pipeline_state(state:&ProtocolObject<dynMTLRenderPipelineState>,)->Self{",
     ),
+    ("ComputePipelineState", "from_mtl_compute_pipeline_state"): (
+        "Metal/MTLShader.rs",
+        "pubunsafefnfrom_mtl_compute_pipeline_state(state:&ProtocolObject<dynMTLComputePipelineState>,)->Self{",
+    ),
     ("SpatialScaler", "encode_into_mtl_command_buffer"): (
         "MetalFX/MTLFXSpatialScaler.rs",
         "pubunsafefnencode_into_mtl_command_buffer(&self,command_buffer:&ProtocolObject<dynMTLCommandBuffer>,){",

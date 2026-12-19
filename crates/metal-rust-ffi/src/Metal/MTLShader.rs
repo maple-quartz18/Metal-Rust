@@ -933,6 +933,26 @@ impl ComputePipelineState {
         }
     }
 
+    /// Retains a native compute pipeline for an audited renderer interop boundary.
+    ///
+    /// # Safety
+    ///
+    /// `state` must be live and belong to the native device used for subsequent
+    /// encoding. The caller must preserve resource bindings and synchronize GPU use.
+    #[doc(hidden)]
+    #[must_use]
+    pub unsafe fn from_mtl_compute_pipeline_state(
+        state: &ProtocolObject<dyn MTLComputePipelineState>,
+    ) -> Self {
+        // SAFETY: the caller supplies a live typed Objective-C object; retaining
+        // gives this wrapper independent ownership of that same pipeline.
+        let inner = unsafe {
+            Retained::retain(std::ptr::from_ref(state).cast_mut())
+                .expect("a valid MTLComputePipelineState reference is non-null")
+        };
+        Self::new(inner)
+    }
+
     /// Returns the execution width of the compute pipeline.
     #[must_use]
     pub fn execution_width(&self) -> usize {
