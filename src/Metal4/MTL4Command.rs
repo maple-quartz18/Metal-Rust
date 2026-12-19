@@ -1491,6 +1491,26 @@ impl CommandQueue {
             .map_err(crate::Error::from_ffi)
     }
 
+    /// Adds the read-only residency set owned by a CAMetalLayer.
+    pub fn add_layer_residency_set(
+        &self,
+        set: &crate::quartz_core::LayerResidencySet,
+    ) -> Result<(), crate::Error> {
+        self.inner
+            .add_layer_residency_set(&set.inner)
+            .map_err(crate::Error::from_ffi)
+    }
+
+    /// Removes a CAMetalLayer's read-only residency set from the queue.
+    pub fn remove_layer_residency_set(
+        &self,
+        set: &crate::quartz_core::LayerResidencySet,
+    ) -> Result<(), crate::Error> {
+        self.inner
+            .remove_layer_residency_set(&set.inner)
+            .map_err(crate::Error::from_ffi)
+    }
+
     /// Adds a non-empty slice of residency sets to the queue.
     pub fn add_residency_sets(
         &self,

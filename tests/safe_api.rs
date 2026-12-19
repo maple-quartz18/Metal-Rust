@@ -25,6 +25,7 @@ fn skipped(reason: impl std::fmt::Display) {
     eprintln!("HARDWARE_SKIP: {reason}");
 }
 
+assert_not_impl_any!(metal_rust::quartz_core::LayerResidencySet: Send, Sync);
 assert_not_impl_any!(metal_rust::Device: Send, Sync);
 assert_not_impl_any!(metal_rust::CommandQueue: Send, Sync);
 assert_not_impl_any!(metal_rust::Library: Send, Sync);

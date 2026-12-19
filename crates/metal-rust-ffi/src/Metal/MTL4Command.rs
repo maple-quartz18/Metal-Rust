@@ -2914,6 +2914,16 @@ impl Metal4CommandQueue {
         self.inner.add_residency_set(set)
     }
 
+    /// Adds a layer-owned read-only residency set to the queue.
+    pub fn add_layer_residency_set(&self, set: &crate::LayerResidencySet) -> Result<(), Error> {
+        self.inner.add_layer_residency_set(set)
+    }
+
+    /// Removes a layer-owned residency set from the queue.
+    pub fn remove_layer_residency_set(&self, set: &crate::LayerResidencySet) -> Result<(), Error> {
+        self.inner.remove_layer_residency_set(set)
+    }
+
     /// Adds a non-empty slice of residency sets to the queue.
     pub fn add_residency_sets(&self, sets: &[&metal::ResidencySet]) -> Result<(), Error> {
         self.inner.add_residency_sets(sets)
@@ -3390,6 +3400,32 @@ impl metal4::CommandQueue {
         // SAFETY: Selector availability is checked and the generated wrapper
         // retains an object with MTLResidencySet identity.
         unsafe { msg_send![object, addResidencySet: set.as_inner()] }
+        Ok(())
+    }
+
+    /// Adds a layer-owned residency set without mutating it.
+    pub fn add_layer_residency_set(&self, set: &crate::LayerResidencySet) -> Result<(), Error> {
+        let object = self.as_inner();
+        require_selector(
+            object,
+            sel!(addResidencySet:),
+            "MTL4::CommandQueue::addResidencySet",
+        )?;
+        // SAFETY: selector is checked and the read-only wrapper retains the layer's residency set.
+        unsafe { msg_send![object, addResidencySet: &*set.inner] }
+        Ok(())
+    }
+
+    /// Removes a layer-owned residency set from the queue without mutating it.
+    pub fn remove_layer_residency_set(&self, set: &crate::LayerResidencySet) -> Result<(), Error> {
+        let object = self.as_inner();
+        require_selector(
+            object,
+            sel!(removeResidencySet:),
+            "MTL4::CommandQueue::removeResidencySet",
+        )?;
+        // SAFETY: selector is checked and the wrapper retains the layer's residency set.
+        unsafe { msg_send![object, removeResidencySet: &*set.inner] }
         Ok(())
     }
 
