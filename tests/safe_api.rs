@@ -1479,6 +1479,75 @@ fn metal4_compute_argument_table_and_event_handoff() {
 }
 
 #[test]
+fn metal4_compute_argument_table_snapshots_each_dispatch() {
+    use metal_rust::metal::{ResidencyAllocation, ResidencySetDescriptor};
+    use metal_rust::metal4::ArgumentTableDescriptor;
+    let device = Device::system_default().expect("default Metal device");
+    let producer = device
+        .new_mtl4_command_queue()
+        .expect("Metal 4 producer queue");
+    let compiler = device
+        .new_mtl4_compiler(&metal_rust::metal4::CompilerDescriptor::new().unwrap())
+        .unwrap();
+    let library_desc = metal_rust::metal4::LibraryDescriptor::new().unwrap();
+    library_desc.set_source("#include <metal_stdlib>\nusing namespace metal; kernel void square(device uint *out [[buffer(0)]], uint i [[thread_position_in_grid]]) { out[i] = i * i; }").unwrap();
+    let library = compiler
+        .new_library(&library_desc)
+        .expect("compile compute shader");
+    let function = metal_rust::metal4::LibraryFunctionDescriptor::new().unwrap();
+    function.set_library(Some(&library)).unwrap();
+    function.set_name("square").unwrap();
+    let pipeline_desc = metal_rust::metal4::ComputePipelineDescriptor::new().unwrap();
+    pipeline_desc
+        .set_compute_function_descriptor(Some(&function.as_function_descriptor()))
+        .unwrap();
+    let pipeline = compiler
+        .new_compute_pipeline(&pipeline_desc, None, None)
+        .unwrap();
+    let source = device.new_buffer(64, ResourceOptions::SHARED).unwrap();
+    let output = device.new_buffer(64, ResourceOptions::SHARED).unwrap();
+    let residency = device
+        .new_residency_set(&ResidencySetDescriptor::new().unwrap())
+        .unwrap();
+    residency
+        .add_allocations(&[
+            ResidencyAllocation::Buffer(&source),
+            ResidencyAllocation::Buffer(&output),
+        ])
+        .unwrap();
+    residency.commit().unwrap();
+    producer.add_residency_set(&residency).unwrap();
+    let mut table_desc = ArgumentTableDescriptor::new();
+    table_desc.set_max_buffer_bind_count(1).unwrap();
+    let table = device.new_mtl4_argument_table(&table_desc).unwrap();
+    table.set_buffer(&source, 0, 0).unwrap();
+    let alloc_a = device.new_mtl4_command_allocator().unwrap();
+    let mut a = device
+        .new_mtl4_command_buffer()
+        .unwrap()
+        .begin(&alloc_a, None)
+        .unwrap();
+    let encoder = a.compute_encoder().unwrap();
+    encoder.set_compute_pipeline_state(&pipeline).unwrap();
+    encoder.set_argument_table(Some(&table)).unwrap();
+    encoder
+        .dispatch_threads(Size::new(16, 1, 1), Size::new(16, 1, 1))
+        .unwrap();
+    // Metal snapshots the same bound table on each dispatch.
+    table.set_buffer(&output, 0, 0).unwrap();
+    encoder
+        .dispatch_threads(Size::new(16, 1, 1), Size::new(16, 1, 1))
+        .unwrap();
+    encoder.end().unwrap();
+    producer
+        .submit(vec![a.end().unwrap()], None)
+        .unwrap()
+        .wait()
+        .unwrap();
+    assert_eq!(source.read(0, 64).unwrap(), output.read(0, 64).unwrap());
+}
+
+#[test]
 fn metal4_reused_commit_options_do_not_complete_other_submissions() {
     let device = Device::system_default().expect("default Metal device");
     let blocked_queue = device.new_mtl4_command_queue().unwrap();

@@ -622,6 +622,7 @@ impl AvailableCommandBuffer {
             active_encoder: false,
             allocator: allocator.clone(),
             retained_resources: std::cell::RefCell::new(Vec::new()),
+            snapshot_resource_ids: std::cell::RefCell::new(std::collections::HashSet::new()),
             argument_tables: std::cell::RefCell::new(Vec::new()),
             _thread_bound: crate::ThreadBound::new(),
         })
@@ -656,6 +657,7 @@ pub struct RecordingCommandBuffer {
     active_encoder: bool,
     allocator: metal4::CommandAllocator,
     retained_resources: std::cell::RefCell<Vec<Retained<AnyObject>>>,
+    snapshot_resource_ids: std::cell::RefCell<std::collections::HashSet<usize>>,
     argument_tables: std::cell::RefCell<Vec<super::Mtl4ArgumentTable>>,
     _thread_bound: crate::ThreadBound,
 }
@@ -708,6 +710,22 @@ impl RecordingCommandBuffer {
         self.retain_object(object);
         Ok(())
     }
+    // Metal snapshots an argument table at each draw or dispatch. Keep the
+    // resources from each such snapshot alive, even if the table is changed
+    // again before the command buffer is submitted.
+    fn retain_argument_snapshot(&self) {
+        let tables = self.argument_tables.borrow();
+        let mut resources = self.retained_resources.borrow_mut();
+        let mut ids = self.snapshot_resource_ids.borrow_mut();
+        for table in tables.iter() {
+            for resource in table.retained_bindings() {
+                if ids.insert(Retained::as_ptr(&resource) as usize) {
+                    resources.push(resource);
+                }
+            }
+        }
+    }
+
     fn retain_object(&self, object: &AnyObject) {
         // SAFETY: a live Objective-C reference is retained for this submission.
         let retained = unsafe { Retained::retain(std::ptr::from_ref(object).cast_mut()) }
@@ -999,11 +1017,13 @@ pub struct RecordingComputeEncoder<'a> {
 impl RecordingComputeEncoder<'_> {
     /// Dispatches a grid expressed in threadgroups.
     pub fn dispatch_threadgroups(&self, groups: Size, threads: Size) -> Result<(), Error> {
+        self.recording.retain_argument_snapshot();
         self.inner.dispatch_threadgroups(groups, threads)
     }
 
     /// Dispatches a grid expressed as individual threads.
     pub fn dispatch_threads(&self, grid: Size, threads: Size) -> Result<(), Error> {
+        self.recording.retain_argument_snapshot();
         self.inner.dispatch_threads(grid, threads)
     }
 
@@ -1014,6 +1034,7 @@ impl RecordingComputeEncoder<'_> {
         offset: usize,
         threads: Size,
     ) -> Result<(), Error> {
+        self.recording.retain_argument_snapshot();
         let operation = "MTL4::ComputeCommandEncoder::dispatchThreadgroups(indirect)";
         let address = checked_buffer_address(buffer, offset, 12, 4, operation)?;
         let threads = validate_size(threads, operation)?;
@@ -1037,6 +1058,7 @@ impl RecordingComputeEncoder<'_> {
         buffer: &super::Buffer,
         offset: usize,
     ) -> Result<(), Error> {
+        self.recording.retain_argument_snapshot();
         let operation = "MTL4::ComputeCommandEncoder::dispatchThreads(indirect)";
         // MTLDispatchThreadsIndirectArguments contains both three-dimensional
         // grid and threadgroup sizes (six uint32_t values).
@@ -1058,6 +1080,7 @@ impl RecordingComputeEncoder<'_> {
         commands: &metal::IndirectCommandBuffer,
         range: std::ops::Range<usize>,
     ) -> Result<(), Error> {
+        self.recording.retain_argument_snapshot();
         let operation = "MTL4::ComputeCommandEncoder::executeCommandsInBuffer(range)";
         let range = checked_range(commands.size()?, range, operation)?;
         require_selector(
@@ -1079,6 +1102,7 @@ impl RecordingComputeEncoder<'_> {
         range_buffer: &super::Buffer,
         offset: usize,
     ) -> Result<(), Error> {
+        self.recording.retain_argument_snapshot();
         let operation = "MTL4::ComputeCommandEncoder::executeCommandsInBuffer(indirect)";
         let address = checked_buffer_address(range_buffer, offset, 16, 4, operation)?;
         require_selector(
@@ -1909,6 +1933,7 @@ impl RecordingRenderEncoder<'_> {
 
     /// Dispatches one tile grid with validated dimensions.
     pub fn dispatch_threads_per_tile(&self, threads: Size) -> Result<(), Error> {
+        self.recording.retain_argument_snapshot();
         let operation = "MTL4::RenderCommandEncoder::dispatchThreadsPerTile";
         let threads = validate_size(threads, operation)?;
         require_selector(
@@ -1930,6 +1955,7 @@ impl RecordingRenderEncoder<'_> {
         index_buffer: &super::Buffer,
         index_range: std::ops::Range<usize>,
     ) -> Result<(), Error> {
+        self.recording.retain_argument_snapshot();
         self.draw_indexed_primitives_instanced(
             primitive,
             index_count,
@@ -1950,6 +1976,7 @@ impl RecordingRenderEncoder<'_> {
         index_range: std::ops::Range<usize>,
         instance_count: usize,
     ) -> Result<(), Error> {
+        self.recording.retain_argument_snapshot();
         let operation = "MTL4::RenderCommandEncoder::drawIndexedPrimitives";
         let (index_type, stride) = checked_index_type(index_type, operation)?;
         let range = checked_range(index_buffer.length(), index_range, operation)?;
@@ -1992,6 +2019,7 @@ impl RecordingRenderEncoder<'_> {
         index_buffer: &super::Buffer,
         draw: IndexedDraw,
     ) -> Result<(), Error> {
+        self.recording.retain_argument_snapshot();
         let operation = "MTL4::RenderCommandEncoder::drawIndexedPrimitives(base)";
         let (index_type, stride) = checked_index_type(draw.index_type, operation)?;
         let range = checked_range(index_buffer.length(), draw.index_range, operation)?;
@@ -2034,6 +2062,7 @@ impl RecordingRenderEncoder<'_> {
         buffer: &super::Buffer,
         offset: usize,
     ) -> Result<(), Error> {
+        self.recording.retain_argument_snapshot();
         let operation = "MTL4::RenderCommandEncoder::drawPrimitives(indirect)";
         let address = checked_buffer_address(buffer, offset, 16, 4, operation)?;
         require_selector(
@@ -2058,6 +2087,7 @@ impl RecordingRenderEncoder<'_> {
         arguments: &super::Buffer,
         arguments_offset: usize,
     ) -> Result<(), Error> {
+        self.recording.retain_argument_snapshot();
         let operation = "MTL4::RenderCommandEncoder::drawIndexedPrimitives(indirect)";
         let (index_type, stride) = checked_index_type(index_type, operation)?;
         let range = checked_range(index_buffer.length(), index_range, operation)?;
@@ -2094,6 +2124,7 @@ impl RecordingRenderEncoder<'_> {
         object_threads: Size,
         mesh_threads: Size,
     ) -> Result<(), Error> {
+        self.recording.retain_argument_snapshot();
         let operation = "MTL4::RenderCommandEncoder::drawMeshThreadgroups";
         let groups = validate_size(groups, operation)?;
         let object_threads = validate_size(object_threads, operation)?;
@@ -2117,6 +2148,7 @@ impl RecordingRenderEncoder<'_> {
         object_threads: Size,
         mesh_threads: Size,
     ) -> Result<(), Error> {
+        self.recording.retain_argument_snapshot();
         let operation = "MTL4::RenderCommandEncoder::drawMeshThreads";
         let grid = validate_size(grid, operation)?;
         let object_threads = validate_size(object_threads, operation)?;
@@ -2141,6 +2173,7 @@ impl RecordingRenderEncoder<'_> {
         object_threads: Size,
         mesh_threads: Size,
     ) -> Result<(), Error> {
+        self.recording.retain_argument_snapshot();
         let operation = "MTL4::RenderCommandEncoder::drawMeshThreadgroups(indirect)";
         let address = checked_buffer_address(buffer, offset, 12, 4, operation)?;
         let object_threads = validate_size(object_threads, operation)?;
@@ -2163,6 +2196,7 @@ impl RecordingRenderEncoder<'_> {
         commands: &metal::IndirectCommandBuffer,
         range: std::ops::Range<usize>,
     ) -> Result<(), Error> {
+        self.recording.retain_argument_snapshot();
         let operation = "MTL4::RenderCommandEncoder::executeCommandsInBuffer(range)";
         let range = checked_range(commands.size()?, range, operation)?;
         require_selector(
@@ -2184,6 +2218,7 @@ impl RecordingRenderEncoder<'_> {
         buffer: &super::Buffer,
         offset: usize,
     ) -> Result<(), Error> {
+        self.recording.retain_argument_snapshot();
         let operation = "MTL4::RenderCommandEncoder::executeCommandsInBuffer(indirect)";
         let address = checked_buffer_address(buffer, offset, 16, 4, operation)?;
         require_selector(
@@ -2349,6 +2384,7 @@ impl RecordingRenderEncoder<'_> {
         vertex_start: usize,
         vertex_count: usize,
     ) -> Result<(), Error> {
+        self.recording.retain_argument_snapshot();
         self.inner
             .draw_primitives(primitive, vertex_start, vertex_count)
     }
@@ -2361,6 +2397,7 @@ impl RecordingRenderEncoder<'_> {
         vertex_count: usize,
         instance_count: usize,
     ) -> Result<(), Error> {
+        self.recording.retain_argument_snapshot();
         self.inner
             .draw_primitives_instanced(primitive, vertex_start, vertex_count, instance_count)
     }
@@ -2374,6 +2411,7 @@ impl RecordingRenderEncoder<'_> {
         instance_count: usize,
         base_instance: usize,
     ) -> Result<(), Error> {
+        self.recording.retain_argument_snapshot();
         self.inner.draw_primitives_instanced_base_instance(
             primitive,
             vertex_start,
@@ -2585,6 +2623,7 @@ impl RecordingMachineLearningEncoder<'_> {
 
     /// Dispatches the configured network using a retained intermediate heap.
     pub fn dispatch_network(&self, intermediates_heap: &metal::Heap) -> Result<(), Error> {
+        self.recording.retain_argument_snapshot();
         let operation = "MTL4::MachineLearningCommandEncoder::dispatchNetwork";
         require_selector(
             self.inner.as_inner(),
@@ -4140,6 +4179,42 @@ mod tests {
         drop(ended);
         assert!(weak_first.load().is_none());
         assert!(weak_second.load().is_none());
+    }
+
+    #[test]
+    fn argument_snapshots_keep_intermediate_bindings_alive() {
+        let device = crate::Device::system_default().expect("Metal device");
+        let allocator = device.new_mtl4_command_allocator().unwrap();
+        let mut descriptor = super::super::Mtl4ArgumentTableDescriptor::new();
+        descriptor.set_max_buffer_bind_count(1).unwrap();
+        let table = device.new_mtl4_argument_table(&descriptor).unwrap();
+        let first = device
+            .new_buffer(16, super::super::ResourceOptions::ResourceStorageModeShared)
+            .unwrap();
+        let intermediate = device
+            .new_buffer(16, super::super::ResourceOptions::ResourceStorageModeShared)
+            .unwrap();
+        let last = device
+            .new_buffer(16, super::super::ResourceOptions::ResourceStorageModeShared)
+            .unwrap();
+        let weak = objc2::rc::Weak::new(intermediate.as_any_object());
+        table.set_buffer(&first, 0, 0).unwrap();
+        let mut recording = device
+            .new_mtl4_command_buffer()
+            .unwrap()
+            .begin(&allocator, None)
+            .unwrap();
+        let encoder = recording.compute_encoder().unwrap();
+        encoder.set_argument_table(Some(&table)).unwrap();
+        table.set_buffer(&intermediate, 0, 0).unwrap();
+        // This is the retention operation called at each dispatch/draw.
+        encoder.recording.retain_argument_snapshot();
+        table.set_buffer(&last, 0, 0).unwrap();
+        drop(intermediate);
+        assert!(weak.load().is_some());
+        encoder.end().unwrap();
+        drop(recording);
+        assert!(weak.load().is_none());
     }
 
     #[test]
