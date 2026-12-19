@@ -100,6 +100,12 @@ impl SharedEventListener {
 }
 
 impl SharedEvent {
+    /// Returns a retained event for Metal queue synchronization.
+    #[must_use]
+    pub fn as_event(&self) -> super::Event {
+        super::Event::from_ffi(self.inner.as_event())
+    }
+
     /// Transfers this owner to the audited FFI boundary for native interop.
     #[doc(hidden)]
     #[must_use]
