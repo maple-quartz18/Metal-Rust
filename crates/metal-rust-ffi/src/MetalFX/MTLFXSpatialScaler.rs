@@ -330,6 +330,26 @@ pub struct SpatialScaler {
 }
 
 impl SpatialScaler {
+    /// Encodes the scaler into an existing Metal command buffer owned by a backend.
+    ///
+    /// This is for renderer interoperation when MetalFX must run in the same GPU submission
+    /// as backend-encoded work. It neither submits nor commits the command buffer.
+    ///
+    /// # Safety
+    ///
+    /// `command_buffer` must be a live, uncommitted command buffer from the same `MTLDevice`
+    /// as this scaler, with no active render, compute, or blit encoder. Its source and output
+    /// textures must remain valid and all conflicting accesses must be ordered in this command
+    /// buffer or synchronized with Metal events.
+    #[doc(hidden)]
+    pub unsafe fn encode_into_mtl_command_buffer(
+        &self,
+        command_buffer: &ProtocolObject<dyn MTLCommandBuffer>,
+    ) {
+        // SAFETY: upheld by the caller's backend interoperation contract above.
+        self.inner.encodeToCommandBuffer(command_buffer);
+    }
+
     /// Encodes the scaling operation into a command buffer.
     pub fn encode(&self, command_buffer: &CommandBuffer) {
         self.inner.encodeToCommandBuffer(&command_buffer.inner);
