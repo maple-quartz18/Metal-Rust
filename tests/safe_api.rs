@@ -3112,6 +3112,264 @@ fn metal4_compiler_render_triangle_readback() {
 }
 
 #[test]
+fn metal4_gpu_generated_indirect_command_buffer_range_draws_selected_command() {
+    use metal_rust::metal::{
+        IndexType, IndirectCommandBufferDescriptor, IndirectCommandType, ResidencyAllocation,
+        ResidencySetDescriptor, Stages,
+    };
+    use metal_rust::metal4::{
+        ArgumentTableDescriptor, BufferImageLayout, CompilerDescriptor, ComputePipelineDescriptor,
+        IndirectCommandBufferSupportState, LibraryDescriptor, LibraryFunctionDescriptor,
+        RenderPassDescriptor, RenderPipelineBuildDescriptor, RenderPipelineDescriptor,
+        TextureRegionSelection,
+    };
+
+    let device = Device::system_default().expect("default Metal device");
+    let compiler = device
+        .new_mtl4_compiler(&CompilerDescriptor::new().unwrap())
+        .expect("Metal 4 compiler");
+    let library_desc = LibraryDescriptor::new().unwrap();
+    library_desc
+        .set_source(
+            "#include <metal_stdlib>\n\
+             using namespace metal;\n\
+             struct VertexOut { float4 position [[position]]; uint viewport [[viewport_array_index]]; float4 color; };\n\
+             constant float2 positions[] = { float2(-1,-1), float2(3,-1), float2(-1,3) };\n\
+             vertex VertexOut vertex_green(uint i [[vertex_id]]) { VertexOut o; o.position = float4(positions[i],0,1); o.viewport = 0; o.color = float4(0,1,0,1); return o; }\n\
+             vertex VertexOut vertex_red(uint i [[vertex_id]]) { VertexOut o; o.position = float4(positions[i],0,1); o.viewport = 1; o.color = float4(1,0,0,1); return o; }\n\
+             fragment float4 fragment_main(VertexOut in [[stage_in]]) { return in.color; }\n\
+             kernel void cull_and_write_execution_range(device const uint *visible [[buffer(0)]], device uint *range [[buffer(1)]]) { uint first = visible[0]; uint second = visible[1]; range[0] = first != 0 ? 0 : 1; range[1] = first + second; }",
+        )
+        .unwrap();
+    let library = compiler
+        .new_library(&library_desc)
+        .expect("Metal 4 library compilation");
+    let fragment = LibraryFunctionDescriptor::new().unwrap();
+    fragment.set_library(Some(&library)).unwrap();
+    fragment.set_name("fragment_main").unwrap();
+    let make_pipeline = |vertex_name: &str| {
+        let vertex = LibraryFunctionDescriptor::new().unwrap();
+        vertex.set_library(Some(&library)).unwrap();
+        vertex.set_name(vertex_name).unwrap();
+        let desc = RenderPipelineDescriptor::new().unwrap();
+        desc.set_vertex_function_descriptor(Some(&vertex.as_function_descriptor()))
+            .unwrap();
+        desc.set_fragment_function_descriptor(Some(&fragment.as_function_descriptor()))
+            .unwrap();
+        desc.set_support_indirect_command_buffers(
+            IndirectCommandBufferSupportState::IndirectCommandBufferSupportStateEnabled,
+        )
+        .unwrap();
+        desc.color_attachments()
+            .unwrap()
+            .unwrap()
+            .attachment(0)
+            .unwrap()
+            .unwrap()
+            .set_pixel_format(PixelFormat::RGBA8_UNORM)
+            .unwrap();
+        compiler
+            .new_render_pipeline(RenderPipelineBuildDescriptor::Render(&desc), None, None)
+            .expect("Metal 4 indirect render pipeline")
+    };
+    let green_pipeline = make_pipeline("vertex_green");
+    let red_pipeline = make_pipeline("vertex_red");
+    let range_function = LibraryFunctionDescriptor::new().unwrap();
+    range_function.set_library(Some(&library)).unwrap();
+    range_function
+        .set_name("cull_and_write_execution_range")
+        .unwrap();
+    let compute_desc = ComputePipelineDescriptor::new().unwrap();
+    compute_desc
+        .set_compute_function_descriptor(Some(&range_function.as_function_descriptor()))
+        .unwrap();
+    let compute_pipeline = compiler
+        .new_compute_pipeline(&compute_desc, None, None)
+        .expect("execution-range compute pipeline");
+
+    let target = device
+        .new_texture(
+            &TextureDescriptor::new_2d(
+                PixelFormat::RGBA8_UNORM,
+                4,
+                4,
+                ResourceOptions::SHARED,
+                TextureUsage::RENDER_TARGET,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    let readback = device.new_buffer(64, ResourceOptions::SHARED).unwrap();
+    let range = device.new_buffer(8, ResourceOptions::SHARED).unwrap();
+    let visibility = device.new_buffer(8, ResourceOptions::SHARED).unwrap();
+    let indices = device.new_buffer(6, ResourceOptions::SHARED).unwrap();
+    indices.write(0, &[0, 0, 1, 0, 2, 0]).unwrap();
+
+    let icb_desc = IndirectCommandBufferDescriptor::new().unwrap();
+    icb_desc
+        .set_command_types(IndirectCommandType::IndirectCommandTypeDrawIndexed)
+        .unwrap();
+    let icb = device
+        .new_indirect_command_buffer(&icb_desc, 2, ResourceOptions::default())
+        .expect("indexed indirect command buffer");
+    icb.with_indirect_render_command(0, |command| {
+        command.set_render_pipeline_state(&green_pipeline);
+        command.draw_indexed_primitives(
+            metal_rust::PrimitiveType::Triangle,
+            3,
+            IndexType::IndexTypeUInt16,
+            &indices,
+            0,
+            1,
+            0,
+            0,
+        )
+    })
+    .unwrap();
+    icb.with_indirect_render_command(1, |command| {
+        command.set_render_pipeline_state(&red_pipeline);
+        command.draw_indexed_primitives(
+            metal_rust::PrimitiveType::Triangle,
+            3,
+            IndexType::IndexTypeUInt16,
+            &indices,
+            0,
+            1,
+            0,
+            0,
+        )
+    })
+    .unwrap();
+
+    let residency = device
+        .new_residency_set(&ResidencySetDescriptor::new().unwrap())
+        .unwrap();
+    residency
+        .add_allocations(&[
+            ResidencyAllocation::Texture(&target),
+            ResidencyAllocation::Buffer(&readback),
+            ResidencyAllocation::Buffer(&range),
+            ResidencyAllocation::Buffer(&visibility),
+            ResidencyAllocation::Buffer(&indices),
+            ResidencyAllocation::IndirectCommandBuffer(&icb),
+        ])
+        .unwrap();
+    residency.commit().unwrap();
+    let queue = device.new_mtl4_command_queue().unwrap();
+    queue.add_residency_set(&residency).unwrap();
+
+    let mut table_desc = ArgumentTableDescriptor::new();
+    table_desc.set_max_buffer_bind_count(2).unwrap();
+    let table = device.new_mtl4_argument_table(&table_desc).unwrap();
+    table.set_buffer(&visibility, 0, 0).unwrap();
+    table.set_buffer(&range, 0, 1).unwrap();
+    let render_pass = RenderPassDescriptor::new().unwrap();
+    render_pass
+        .set_color_attachment(0, &target, ClearColor::new(0.0, 0.0, 0.0, 1.0))
+        .unwrap();
+
+    let undersized_range = device.new_buffer(7, ResourceOptions::SHARED).unwrap();
+    for (flags, left, right) in [
+        ([0, 0, 0, 0, 1, 0, 0, 0], [0, 0, 0, 255], [255, 0, 0, 255]),
+        ([1, 0, 0, 0, 0, 0, 0, 0], [0, 255, 0, 255], [0, 0, 0, 255]),
+        ([0; 8], [0, 0, 0, 255], [0, 0, 0, 255]),
+        ([1, 0, 0, 0, 1, 0, 0, 0], [0, 255, 0, 255], [255, 0, 0, 255]),
+    ] {
+        visibility.write(0, &flags).unwrap();
+        let fence = device.new_fence().unwrap();
+        let allocator = device.new_mtl4_command_allocator().unwrap();
+        let mut command_buffer = device
+            .new_mtl4_command_buffer()
+            .unwrap()
+            .begin(&allocator, None)
+            .unwrap();
+        let compute = command_buffer.compute_encoder().unwrap();
+        compute
+            .set_compute_pipeline_state(&compute_pipeline)
+            .unwrap();
+        compute.set_argument_table(Some(&table)).unwrap();
+        compute
+            .dispatch_threads(Size::new(1, 1, 1), Size::new(1, 1, 1))
+            .unwrap();
+        compute.update_fence(&fence, Stages::StageDispatch).unwrap();
+        compute.end().unwrap();
+
+        let render = command_buffer.render_encoder(&render_pass, None).unwrap();
+        render.wait_for_fence(&fence, Stages::StageVertex).unwrap();
+        render
+            .set_viewports(&[
+                metal_rust::Viewport::new(0.0, 0.0, 2.0, 4.0, 0.0, 1.0),
+                metal_rust::Viewport::new(2.0, 0.0, 2.0, 4.0, 0.0, 1.0),
+            ])
+            .unwrap();
+        render
+            .set_scissor_rects(&[
+                metal_rust::metal::ScissorRect {
+                    x: 0,
+                    y: 0,
+                    width: 2,
+                    height: 4,
+                },
+                metal_rust::metal::ScissorRect {
+                    x: 2,
+                    y: 0,
+                    width: 2,
+                    height: 4,
+                },
+            ])
+            .unwrap();
+        assert!(
+            render
+                .execute_commands_indirect(&icb, &undersized_range, 0)
+                .is_err()
+        );
+        render.execute_commands_indirect(&icb, &range, 0).unwrap();
+        render.update_fence(&fence, Stages::StageFragment).unwrap();
+        render.end().unwrap();
+
+        let copy = command_buffer.compute_encoder().unwrap();
+        copy.wait_for_fence(&fence, Stages::StageBlit).unwrap();
+        copy.copy_texture_to_buffer(
+            &target,
+            TextureRegionSelection {
+                slice: 0,
+                level: 0,
+                region: Region::new_2d(0, 0, 4, 4),
+            },
+            &readback,
+            BufferImageLayout {
+                offset: 0,
+                bytes_per_row: 16,
+                bytes_per_image: 64,
+            },
+            None,
+        )
+        .unwrap();
+        copy.end().unwrap();
+        queue
+            .submit(vec![command_buffer.end().unwrap()], None)
+            .unwrap()
+            .wait()
+            .unwrap();
+
+        let pixels = readback.read(0, 64).unwrap();
+        assert_eq!(
+            &pixels[(1 * 4 + 0) * 4..(1 * 4 + 0) * 4 + 4],
+            left,
+            "left viewport for visibility flags {flags:?}"
+        );
+        assert_eq!(
+            &pixels[(1 * 4 + 3) * 4..(1 * 4 + 3) * 4 + 4],
+            right,
+            "right viewport for visibility flags {flags:?}"
+        );
+    }
+    eprintln!(
+        "HARDWARE_PASS: Metal 4 GPU visibility patterns [0,1], [1,0], [0,0], [1,1] generated valid ICB ranges and rendered matching indexed draws; rejected a 7-byte range buffer"
+    );
+}
+
+#[test]
 fn metal4_depth_test_keeps_nearest_fragment() {
     use metal_rust::metal::{
         CompareFunction, DepthStencilDescriptor, LoadAction, RenderPassDepthAttachmentDescriptor,

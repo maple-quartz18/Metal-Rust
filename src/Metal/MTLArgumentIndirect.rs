@@ -12,6 +12,17 @@ enum RecordedIndirectRenderOperation<'a> {
     Reset,
     SetBarrier,
     ClearBarrier,
+    SetRenderPipelineState(&'a RenderPipelineState),
+    DrawIndexedPrimitives {
+        primitive_type: PrimitiveType,
+        index_count: usize,
+        index_type: super::IndexType,
+        index_buffer: &'a Buffer,
+        index_buffer_offset: usize,
+        instance_count: usize,
+        base_vertex: isize,
+        base_instance: usize,
+    },
     DrawPatches {
         number_of_patch_control_points: usize,
         patch_start: usize,
@@ -69,6 +80,40 @@ impl<'a> IndirectRenderCommandRecording<'a> {
     pub fn clear_barrier(&mut self) {
         self.operations
             .push(RecordedIndirectRenderOperation::ClearBarrier);
+    }
+
+    /// Selects a retained pipeline state for the indirect render command.
+    pub fn set_render_pipeline_state(&mut self, state: &'a RenderPipelineState) {
+        self.operations
+            .push(RecordedIndirectRenderOperation::SetRenderPipelineState(
+                state,
+            ));
+    }
+
+    /// Records a checked indexed draw for the indirect render command.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_indexed_primitives(
+        &mut self,
+        primitive_type: PrimitiveType,
+        index_count: usize,
+        index_type: super::IndexType,
+        index_buffer: &'a Buffer,
+        index_buffer_offset: usize,
+        instance_count: usize,
+        base_vertex: isize,
+        base_instance: usize,
+    ) {
+        self.operations
+            .push(RecordedIndirectRenderOperation::DrawIndexedPrimitives {
+                primitive_type,
+                index_count,
+                index_type,
+                index_buffer,
+                index_buffer_offset,
+                instance_count,
+                base_vertex,
+                base_instance,
+            });
     }
 
     /// Records a non-indexed patch draw whose buffers are checked when applied.
@@ -169,10 +214,10 @@ impl IndirectCommandBuffer {
     }
 
     /// Builds and applies operations to a checked indirect render command.
-    pub fn with_indirect_render_command<R>(
-        &self,
+    pub fn with_indirect_render_command<'a, R>(
+        &'a self,
         command_index: usize,
-        body: impl for<'recording> FnOnce(&mut IndirectRenderCommandRecording<'recording>) -> R,
+        body: impl FnOnce(&mut IndirectRenderCommandRecording<'a>) -> R,
     ) -> Result<R, Error> {
         let mut recording = IndirectRenderCommandRecording::default();
         let result = body(&mut recording);
@@ -183,6 +228,28 @@ impl IndirectCommandBuffer {
                         RecordedIndirectRenderOperation::Reset => inner.reset()?,
                         RecordedIndirectRenderOperation::SetBarrier => inner.set_barrier()?,
                         RecordedIndirectRenderOperation::ClearBarrier => inner.clear_barrier()?,
+                        RecordedIndirectRenderOperation::SetRenderPipelineState(state) => {
+                            inner.set_render_pipeline_state(&state.inner)?
+                        }
+                        RecordedIndirectRenderOperation::DrawIndexedPrimitives {
+                            primitive_type,
+                            index_count,
+                            index_type,
+                            index_buffer,
+                            index_buffer_offset,
+                            instance_count,
+                            base_vertex,
+                            base_instance,
+                        } => inner.draw_indexed_primitives(
+                            primitive_type,
+                            index_count,
+                            index_type,
+                            &index_buffer.inner,
+                            index_buffer_offset,
+                            instance_count,
+                            base_vertex,
+                            base_instance,
+                        )?,
                         RecordedIndirectRenderOperation::DrawPatches {
                             number_of_patch_control_points,
                             patch_start,

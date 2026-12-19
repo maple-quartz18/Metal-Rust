@@ -90,7 +90,7 @@ GENERATED_PUBLIC_MODULE = re.compile(r"^generated(?:_[A-Za-z0-9_]+)?$")
 # automatically derived traits; that is handled by --send-sync-policy.
 SEND_SYNC_IMPL_ALLOWLIST: dict[tuple[str, str], tuple[str, str]] = {}
 
-# The only public FFI escape hatches allowed to return objc2 protocol objects.
+# The only public FFI escape hatches allowed to cross the Objective-C boundary.
 # Keep each entry tied to an exact source path, Rust signature, and `# Safety`
 # contract. The safe facade must never re-export these methods.
 AUDITED_FFI_UNSAFE_METHODS: dict[tuple[str, str], tuple[str, str]] = {
@@ -109,6 +109,14 @@ AUDITED_FFI_UNSAFE_METHODS: dict[tuple[str, str], tuple[str, str]] = {
     ("Texture", "from_mtl_texture"): (
         "Metal/MTLTexture.rs",
         "pubunsafefnfrom_mtl_texture(texture:&ProtocolObject<dynMTLTexture>)->Self{",
+    ),
+    ("Buffer", "from_mtl_buffer"): (
+        "Metal/MTLBuffer.rs",
+        "pubunsafefnfrom_mtl_buffer(buffer:&ProtocolObject<dynMTLBuffer>)->Result<Self,Error>{",
+    ),
+    ("RenderPipelineState", "from_mtl_render_pipeline_state"): (
+        "Metal/MTLShader.rs",
+        "pubunsafefnfrom_mtl_render_pipeline_state(state:&ProtocolObject<dynMTLRenderPipelineState>,)->Self{",
     ),
     ("SpatialScaler", "encode_into_mtl_command_buffer"): (
         "MetalFX/MTLFXSpatialScaler.rs",

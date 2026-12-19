@@ -194,6 +194,36 @@ impl IndirectRenderCommandRef<'_> {
         self.inner.clear_barrier()
     }
 
+    /// Selects the render pipeline state for this indirect command.
+    pub fn set_render_pipeline_state(&self, state: &RenderPipelineState) -> Result<(), Error> {
+        self.inner.set_render_pipeline_state(state)
+    }
+
+    /// Encodes a checked indexed draw for this indirect command.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_indexed_primitives(
+        &self,
+        primitive_type: PrimitiveType,
+        index_count: usize,
+        index_type: IndexType,
+        index_buffer: &Buffer,
+        index_buffer_offset: usize,
+        instance_count: usize,
+        base_vertex: isize,
+        base_instance: usize,
+    ) -> Result<(), Error> {
+        self.inner.draw_indexed_primitives(
+            primitive_type,
+            index_count,
+            index_type,
+            index_buffer,
+            index_buffer_offset,
+            instance_count,
+            base_vertex,
+            base_instance,
+        )
+    }
+
     /// Encodes a conservatively bounds-checked non-indexed patch draw.
     #[allow(clippy::too_many_arguments)]
     pub fn draw_patches(

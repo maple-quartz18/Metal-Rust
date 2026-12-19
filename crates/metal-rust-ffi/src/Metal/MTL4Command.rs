@@ -956,7 +956,7 @@ impl RecordingComputeEncoder<'_> {
         offset: usize,
     ) -> Result<(), Error> {
         let operation = "MTL4::ComputeCommandEncoder::executeCommandsInBuffer(indirect)";
-        let address = checked_buffer_address(range_buffer, offset, 16, 4, operation)?;
+        let address = checked_buffer_address(range_buffer, offset, 8, 4, operation)?;
         require_selector(
             self.inner.as_inner(),
             sel!(executeCommandsInBuffer:indirectBuffer:),
@@ -2028,7 +2028,7 @@ impl RecordingRenderEncoder<'_> {
         offset: usize,
     ) -> Result<(), Error> {
         let operation = "MTL4::RenderCommandEncoder::executeCommandsInBuffer(indirect)";
-        let address = checked_buffer_address(buffer, offset, 16, 4, operation)?;
+        let address = checked_buffer_address(buffer, offset, 8, 4, operation)?;
         require_selector(
             self.inner.as_inner(),
             sel!(executeCommandsInBuffer:indirectBuffer:),
