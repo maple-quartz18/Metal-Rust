@@ -620,6 +620,38 @@ fn metal4_texture_readback_round_trip_when_available() {
         let encoder = command_buffer
             .compute_encoder()
             .expect("Metal 4 compute encoder is available");
+        // A row stride shorter than the RGBA8 row must not reach Metal.
+        let region = metal_rust::metal4::TextureRegionSelection {
+            slice: 0,
+            level: 0,
+            region: Region::new_2d(0, 0, 2, 2),
+        };
+        let short_layout = metal_rust::metal4::BufferImageLayout {
+            offset: 0,
+            bytes_per_row: 4,
+            bytes_per_image: 8,
+        };
+        assert!(
+            encoder
+                .copy_texture_to_buffer(&texture, region, &buffer, short_layout, None)
+                .is_err()
+        );
+        assert!(
+            encoder
+                .copy_buffer_to_texture(
+                    &buffer,
+                    short_layout,
+                    metal_rust::metal::Size::new(2, 2, 1),
+                    &texture,
+                    metal_rust::metal4::TextureOriginSelection {
+                        slice: 0,
+                        level: 0,
+                        origin: metal_rust::metal::Origin::new(0, 0, 0),
+                    },
+                    None,
+                )
+                .is_err()
+        );
         encoder
             .copy_texture_to_buffer(
                 &texture,

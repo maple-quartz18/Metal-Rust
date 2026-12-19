@@ -186,6 +186,14 @@ fn validate_texture_region(
     operation: &str,
 ) -> Result<(objc2_metal::MTLOrigin, MTLSize), Error> {
     let (depth, slices, levels, _) = texture.layout();
+    let shift = u32::try_from(level).unwrap_or(u32::MAX);
+    let width = texture.width().checked_shr(shift).unwrap_or(0).max(1);
+    let height = texture.height().checked_shr(shift).unwrap_or(0).max(1);
+    let mip_depth = if texture.texture_type()? == super::TextureType::D3 {
+        depth.checked_shr(shift).unwrap_or(0).max(1)
+    } else {
+        1
+    };
     let end_x = region.origin.x.checked_add(region.size.width);
     let end_y = region.origin.y.checked_add(region.size.height);
     let end_z = region.origin.z.checked_add(region.size.depth);
@@ -194,9 +202,9 @@ fn validate_texture_region(
         || region.size.depth == 0
         || slice >= slices
         || level >= levels
-        || end_x.filter(|end| *end <= texture.width()).is_none()
-        || end_y.filter(|end| *end <= texture.height()).is_none()
-        || end_z.filter(|end| *end <= depth).is_none()
+        || end_x.filter(|end| *end <= width).is_none()
+        || end_y.filter(|end| *end <= height).is_none()
+        || end_z.filter(|end| *end <= mip_depth).is_none()
     {
         return Err(Error::invalid_argument(format!(
             "{operation} texture region is out of bounds"
@@ -207,13 +215,26 @@ fn validate_texture_region(
 
 fn validate_image_buffer_range(
     buffer: &super::Buffer,
+    texture: &super::Texture,
     offset: usize,
     bytes_per_row: usize,
     bytes_per_image: usize,
     size: Size,
     operation: &str,
 ) -> Result<(), Error> {
-    if bytes_per_row == 0 || (size.depth > 1 && bytes_per_image == 0) {
+    let bytes_per_pixel = super::mtl_texture::audited_bytes_per_pixel(texture.pixel_format())?;
+    let active_row = size
+        .width
+        .checked_mul(bytes_per_pixel)
+        .ok_or_else(|| Error::invalid_argument(format!("{operation} row size overflows")))?;
+    if (size.height > 1 && bytes_per_row < active_row)
+        || (size.height == 1 && bytes_per_row != 0 && bytes_per_row < active_row)
+    {
+        return Err(Error::invalid_argument(format!(
+            "{operation} row stride is too small"
+        )));
+    }
+    if size.depth > 1 && bytes_per_image == 0 {
         return Err(Error::invalid_argument(format!(
             "{operation} requires non-zero image strides"
         )));
@@ -228,9 +249,16 @@ fn validate_image_buffer_range(
         .saturating_sub(1)
         .checked_mul(bytes_per_image)
         .ok_or_else(|| Error::invalid_argument(format!("{operation} image stride overflows")))?;
-    let minimum = rows
-        .checked_add(images)
-        .and_then(|value| value.checked_add(bytes_per_row))
+    let image_footprint = rows
+        .checked_add(active_row)
+        .ok_or_else(|| Error::invalid_argument(format!("{operation} image footprint overflows")))?;
+    if size.depth > 1 && bytes_per_image < image_footprint {
+        return Err(Error::invalid_argument(format!(
+            "{operation} image stride is too small"
+        )));
+    }
+    let minimum = images
+        .checked_add(image_footprint)
         .ok_or_else(|| Error::invalid_argument(format!("{operation} buffer range overflows")))?;
     offset
         .checked_add(minimum)
@@ -1266,6 +1294,7 @@ impl RecordingComputeEncoder<'_> {
         )?;
         validate_image_buffer_range(
             destination,
+            source,
             layout.offset,
             layout.bytes_per_row,
             layout.bytes_per_image,
@@ -1315,6 +1344,7 @@ impl RecordingComputeEncoder<'_> {
         validate_size(source_size, operation)?;
         validate_image_buffer_range(
             source,
+            destination,
             layout.offset,
             layout.bytes_per_row,
             layout.bytes_per_image,
