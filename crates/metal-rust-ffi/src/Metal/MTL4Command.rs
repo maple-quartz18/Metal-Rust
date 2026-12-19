@@ -752,6 +752,12 @@ impl RecordingCommandBuffer {
         self.retain_object((*drawable.inner).as_ref());
     }
 
+    /// Retains a layer-owned read-only residency set until GPU completion.
+    /// Queue residency registration remains the caller's responsibility.
+    pub fn retain_layer_residency_set(&mut self, set: &crate::LayerResidencySet) {
+        self.retain_object(&set.inner);
+    }
+
     /// Encodes Metal4FX frame interpolation while this buffer is recording.
     #[doc(hidden)]
     pub fn encode_frame_interpolator(

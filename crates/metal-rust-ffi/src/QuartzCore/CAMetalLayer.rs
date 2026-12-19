@@ -277,9 +277,11 @@ impl Drawable {
     /// Retains a native layer drawable for coordinated backend presentation.
     ///
     /// # Safety
-    /// The drawable must be live, used on its owning thread, and have exactly
-    /// one presentation owner. The caller must coordinate all GPU work and
-    /// must not present or signal it more than once.
+    /// The drawable must be live and have exactly one presentation owner. The
+    /// caller must ensure native access is permitted on the current thread,
+    /// preserve Core Animation transaction requirements, coordinate GPU work,
+    /// and never present or signal it more than once. The returned wrapper must
+    /// remain on the thread where it was constructed.
     pub unsafe fn from_cametal_drawable(drawable: &ProtocolObject<dyn CAMetalDrawable>) -> Self {
         // SAFETY: the caller provides a live Objective-C drawable.
         let inner = unsafe { Retained::retain(std::ptr::from_ref(drawable).cast_mut()) }

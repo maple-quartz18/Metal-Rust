@@ -47,6 +47,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let allocator = device.new_mtl4_command_allocator()?;
     let mut command = device.new_mtl4_command_buffer()?.begin(&allocator, None)?;
     command.retain_drawable(&drawable);
+    command.retain_layer_residency_set(&residency);
     command.render_encoder(&pass, None)?.end()?;
     let gate = device.new_shared_event()?;
     queue.wait_for_event(&gate.as_event(), 1)?;

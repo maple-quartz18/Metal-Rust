@@ -251,6 +251,12 @@ impl RecordingCommandBuffer {
         self.inner.retain_drawable(&drawable.inner);
     }
 
+    /// Keeps a read-only layer residency set alive until GPU completion.
+    /// The caller must still register it with the command queue.
+    pub fn retain_layer_residency_set(&mut self, set: &crate::quartz_core::LayerResidencySet) {
+        self.inner.retain_layer_residency_set(&set.inner);
+    }
+
     /// Borrows the internal recording state for crate-private safe adapters.
     pub(crate) fn as_ffi_mut(&mut self) -> &mut metal_rust_ffi::RecordingCommandBuffer {
         &mut self.inner
