@@ -1118,11 +1118,16 @@ fn metal4_render_clear_and_readback() {
     pass.set_color_attachment(0, &texture, ClearColor::new(1.0, 0.0, 0.0, 1.0))
         .unwrap();
     commands.render_encoder(&pass, None).unwrap().end().unwrap();
-    queue
-        .submit(vec![commands.end().unwrap()], None)
-        .unwrap()
-        .wait()
-        .unwrap();
+    let pending = queue.submit(vec![commands.end().unwrap()], None).unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !pending.is_complete().unwrap() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "Metal 4 submission timed out"
+        );
+        std::thread::yield_now();
+    }
+    pending.wait().unwrap();
     let allocator = device.new_mtl4_command_allocator().unwrap();
     let mut commands = device
         .new_mtl4_command_buffer()

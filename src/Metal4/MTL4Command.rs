@@ -352,6 +352,11 @@ impl SubmittedCommandBuffers {
         self.inner.count()
     }
 
+    /// Whether Metal has reported completion. Use `wait` to retrieve the result.
+    pub fn is_complete(&self) -> Result<bool, crate::Error> {
+        self.inner.is_complete().map_err(crate::Error::from_ffi)
+    }
+
     /// Waits for Metal completion without requiring an async runtime.
     pub fn wait(self) -> Result<CompletedCommandBuffers, crate::Error> {
         self.inner
