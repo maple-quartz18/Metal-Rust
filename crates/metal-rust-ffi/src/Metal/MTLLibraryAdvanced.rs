@@ -16,9 +16,10 @@ use crate::metal::generated_struct_types::ResourceID;
 use crate::metal::generated_value_types::{IntersectionFunctionSignature, SamplerAddressMode};
 use crate::metal::{Buffer, Function, Library, RenderPipelineDescriptor};
 use objc2::rc::Retained;
-use objc2::runtime::{AnyClass, AnyObject};
+use objc2::runtime::{AnyClass, AnyObject, ProtocolObject};
 use objc2::{msg_send, sel};
 use objc2_foundation::{NSData, NSError, NSRange, NSString, NSURL};
+use objc2_metal::MTLSamplerState;
 use std::ffi::CStr;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -991,6 +992,23 @@ impl DepthStencilState {
 }
 
 impl SamplerState {
+    /// Retains a native sampler for an audited backend interoperability boundary.
+    ///
+    /// # Safety
+    /// `sampler` must be a live Metal sampler. The caller must preserve the owning
+    /// backend's lifetime rules and use the sampler only on its native device.
+    #[doc(hidden)]
+    #[must_use]
+    pub unsafe fn from_mtl_sampler_state(sampler: &ProtocolObject<dyn MTLSamplerState>) -> Self {
+        // SAFETY: the caller supplies a live Objective-C protocol object; retaining
+        // it as AnyObject preserves its identity and takes an independent reference.
+        let inner = unsafe {
+            Retained::retain(std::ptr::from_ref(sampler).cast::<AnyObject>().cast_mut())
+                .expect("a valid MTLSamplerState reference is non-null")
+        };
+        Self::from_inner(inner)
+    }
+
     /// Returns the opaque GPU resource identifier.
     pub fn gpu_resource_id(&self) -> Result<ResourceID, Error> {
         gpu_resource_id(self.as_inner(), "MTL::SamplerState::gpuResourceID")
