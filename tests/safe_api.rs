@@ -3524,29 +3524,42 @@ fn metal4_compiler_render_triangle_readback() {
 
 #[test]
 fn metal4_gpu_generated_indirect_command_buffer_range_draws_selected_command() {
-    run_metal4_gpu_generated_indirect_command_buffer_range(false, false, false);
+    run_metal4_gpu_generated_indirect_command_buffer_range(false, false, false, false, false);
 }
 
 #[test]
 fn metal4_gpu_generated_indirect_range_with_inherited_pipeline_and_buffers() {
-    run_metal4_gpu_generated_indirect_command_buffer_range(true, false, false);
+    run_metal4_gpu_generated_indirect_command_buffer_range(true, false, false, false, false);
 }
 
 #[test]
 fn metal4_direct_icb_range_with_inherited_pipeline_and_buffers() {
-    run_metal4_gpu_generated_indirect_command_buffer_range(true, true, false);
+    run_metal4_gpu_generated_indirect_command_buffer_range(true, true, false, false, false);
 }
 
 #[test]
 #[ignore = "GPU shader validation reports an invalid constant-array load in this ICB path"]
 fn metal4_icb_constant_array_validation_reproducer() {
-    run_metal4_gpu_generated_indirect_command_buffer_range(true, true, true);
+    run_metal4_gpu_generated_indirect_command_buffer_range(true, true, true, false, false);
+}
+
+#[test]
+fn metal4_direct_draw_with_constant_array_matches_icb_fixture() {
+    run_metal4_gpu_generated_indirect_command_buffer_range(true, true, true, true, false);
+}
+
+#[test]
+#[ignore = "GPU shader validation reports an invalid constant-array load in this ICB-capable pipeline"]
+fn metal4_direct_draw_constant_array_with_icb_capable_pipeline_reproducer() {
+    run_metal4_gpu_generated_indirect_command_buffer_range(true, true, true, true, true);
 }
 
 fn run_metal4_gpu_generated_indirect_command_buffer_range(
     inherited: bool,
     direct_range: bool,
     constant_array: bool,
+    direct_draw: bool,
+    force_icb_support: bool,
 ) {
     use metal_rust::metal::{
         IndexType, IndirectCommandBufferDescriptor, IndirectCommandType, ResidencyAllocation,
@@ -3597,10 +3610,12 @@ fn run_metal4_gpu_generated_indirect_command_buffer_range(
             .unwrap();
         desc.set_fragment_function_descriptor(Some(&fragment.as_function_descriptor()))
             .unwrap();
-        desc.set_support_indirect_command_buffers(
-            IndirectCommandBufferSupportState::IndirectCommandBufferSupportStateEnabled,
-        )
-        .unwrap();
+        if !direct_draw || force_icb_support {
+            desc.set_support_indirect_command_buffers(
+                IndirectCommandBufferSupportState::IndirectCommandBufferSupportStateEnabled,
+            )
+            .unwrap();
+        }
         desc.color_attachments()
             .unwrap()
             .unwrap()
@@ -3786,7 +3801,26 @@ fn run_metal4_gpu_generated_indirect_command_buffer_range(
                 .execute_commands_indirect(&icb, &undersized_range, 0)
                 .is_err()
         );
-        if direct_range {
+        if direct_draw {
+            for (instance, visible) in [flags[0], flags[4]].into_iter().enumerate() {
+                if visible != 0 {
+                    render
+                        .draw_indexed_primitives_base(
+                            metal_rust::PrimitiveType::Triangle,
+                            &indices,
+                            metal_rust::metal4::IndexedDraw {
+                                index_count: 3,
+                                index_type: IndexType::IndexTypeUInt16,
+                                index_range: 0..6,
+                                instance_count: 1,
+                                base_vertex: 0,
+                                base_instance: instance,
+                            },
+                        )
+                        .unwrap();
+                }
+            }
+        } else if direct_range {
             let first = if flags[0] != 0 { 0 } else { 1 };
             let count = usize::from(flags[0]) + usize::from(flags[4]);
             render.execute_commands(&icb, first..first + count).unwrap();
@@ -3835,7 +3869,7 @@ fn run_metal4_gpu_generated_indirect_command_buffer_range(
         );
     }
     eprintln!(
-        "HARDWARE_PASS: Metal 4 visibility patterns rendered matching indexed draws (inherited={inherited}, direct_range={direct_range}, constant_array={constant_array}); rejected a 7-byte range buffer"
+        "HARDWARE_PASS: Metal 4 visibility patterns rendered matching indexed draws (inherited={inherited}, direct_range={direct_range}, constant_array={constant_array}, direct_draw={direct_draw}, force_icb_support={force_icb_support}); rejected a 7-byte range buffer"
     );
 }
 
