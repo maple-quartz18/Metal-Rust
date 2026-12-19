@@ -2830,6 +2830,16 @@ impl Metal4CommandQueue {
         self.inner.submit(buffers, options)
     }
 
+    /// Registers completion before committing, avoiding a post-submit race.
+    pub fn submit_with_callback(
+        &self,
+        buffers: Vec<EndedCommandBuffer>,
+        options: Option<&metal4::CommitOptions>,
+        callback: impl FnOnce(Result<(), Error>) + Send + 'static,
+    ) -> Result<SubmittedCommandBuffers, Error> {
+        self.inner.submit_with_callback(buffers, options, callback)
+    }
+
     /// Adds one residency set to the queue.
     pub fn add_residency_set(&self, set: &metal::ResidencySet) -> Result<(), Error> {
         self.inner.add_residency_set(set)
@@ -3167,6 +3177,25 @@ impl metal4::CommandQueue {
         buffers: Vec<EndedCommandBuffer>,
         options: Option<&metal4::CommitOptions>,
     ) -> Result<SubmittedCommandBuffers, Error> {
+        self.submit_impl(buffers, options, None)
+    }
+
+    /// Registers completion before committing, avoiding a post-submit race.
+    pub fn submit_with_callback(
+        &self,
+        buffers: Vec<EndedCommandBuffer>,
+        options: Option<&metal4::CommitOptions>,
+        callback: impl FnOnce(Result<(), Error>) + Send + 'static,
+    ) -> Result<SubmittedCommandBuffers, Error> {
+        self.submit_impl(buffers, options, Some(Box::new(callback)))
+    }
+
+    fn submit_impl(
+        &self,
+        buffers: Vec<EndedCommandBuffer>,
+        options: Option<&metal4::CommitOptions>,
+        callback: Option<CompletionCallback>,
+    ) -> Result<SubmittedCommandBuffers, Error> {
         if buffers.is_empty() {
             return Err(Error::invalid_argument(
                 "command buffer batch must not be empty",
@@ -3218,8 +3247,11 @@ impl metal4::CommandQueue {
             sel!(commit:count:options:),
             "MTL4::CommandQueue::commit(options)",
         )?;
-        let completion: CompletionState =
-            Arc::new((Mutex::new(CompletionData::default()), Condvar::new()));
+        let mut state = CompletionData::default();
+        if let Some(callback) = callback {
+            state.callbacks.push(callback);
+        }
+        let completion: CompletionState = Arc::new((Mutex::new(state), Condvar::new()));
         let callback_state = Arc::clone(&completion);
         let table_counters: Vec<_> = buffers
             .iter()

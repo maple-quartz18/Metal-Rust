@@ -1544,13 +1544,23 @@ fn metal4_completion_callbacks_work_before_and_after_completion() {
         .end()
         .unwrap();
     queue.wait_for_event(&gate, 1).unwrap();
-    let pending = queue.submit(vec![command], None).unwrap();
+    let (early_sender, early_receiver) = std::sync::mpsc::channel();
+    let pending = queue
+        .submit_with_callback(vec![command], None, move |result| {
+            early_sender.send(result.is_ok()).unwrap()
+        })
+        .unwrap();
     let (sender, receiver) = std::sync::mpsc::channel();
     pending
         .on_complete(move |result| sender.send(result.is_ok()).unwrap())
         .unwrap();
     let fired_early = receiver.try_recv().is_ok();
     signaler.signal_event(&gate, 1).unwrap();
+    assert!(
+        early_receiver
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap()
+    );
     assert!(
         receiver
             .recv_timeout(std::time::Duration::from_secs(5))

@@ -89,6 +89,22 @@ pub struct CommandQueue {
 }
 
 impl CommandQueue {
+    /// Registers a completion callback before committing the batch.
+    pub fn submit_with_callback(
+        &self,
+        buffers: Vec<EndedCommandBuffer>,
+        options: Option<&super::CommitOptions>,
+        callback: impl FnOnce(Result<(), crate::Error>) + Send + 'static,
+    ) -> Result<SubmittedCommandBuffers, crate::Error> {
+        let buffers = buffers.into_iter().map(|buffer| buffer.inner).collect();
+        self.inner
+            .submit_with_callback(buffers, options.map(|value| &value.inner), move |result| {
+                callback(result.map_err(crate::Error::from_ffi))
+            })
+            .map(|inner| SubmittedCommandBuffers { inner })
+            .map_err(crate::Error::from_ffi)
+    }
+
     pub(crate) const fn from_ffi(inner: metal_rust_ffi::Metal4CommandQueue) -> Self {
         Self { inner }
     }
