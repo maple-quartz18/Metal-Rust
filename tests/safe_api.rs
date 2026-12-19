@@ -1447,6 +1447,45 @@ fn metal4_compute_argument_table_and_event_handoff() {
 }
 
 #[test]
+fn metal4_reused_commit_options_do_not_complete_other_submissions() {
+    let device = Device::system_default().expect("default Metal device");
+    let blocked_queue = device.new_mtl4_command_queue().unwrap();
+    let independent_queue = device.new_mtl4_command_queue().unwrap();
+    let gate = device.new_event().unwrap();
+    let options = metal_rust::metal4::CommitOptions::new().unwrap();
+    let blocked_allocator = device.new_mtl4_command_allocator().unwrap();
+    let other_allocator = device.new_mtl4_command_allocator().unwrap();
+    let blocked = device
+        .new_mtl4_command_buffer()
+        .unwrap()
+        .begin(&blocked_allocator, None)
+        .unwrap()
+        .end()
+        .unwrap();
+    let other = device
+        .new_mtl4_command_buffer()
+        .unwrap()
+        .begin(&other_allocator, None)
+        .unwrap()
+        .end()
+        .unwrap();
+    blocked_queue.wait_for_event(&gate, 1).unwrap();
+    let pending = blocked_queue.submit(vec![blocked], Some(&options)).unwrap();
+    independent_queue
+        .submit(vec![other], Some(&options))
+        .unwrap()
+        .wait()
+        .unwrap();
+    let prematurely_completed = pending.is_complete().unwrap();
+    independent_queue.signal_event(&gate, 1).unwrap();
+    pending.wait().unwrap();
+    assert!(
+        !prematurely_completed,
+        "an unrelated submission completed the blocked submission"
+    );
+}
+
+#[test]
 fn metal4_cross_queue_compute_to_indirect_render() {
     use metal_rust::metal::{ResidencyAllocation, ResidencySetDescriptor, Size as MetalSize};
     use metal_rust::metal4::{

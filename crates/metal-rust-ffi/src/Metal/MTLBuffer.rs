@@ -44,7 +44,6 @@ impl Buffer {
     /// command queue and preserve all GPU read/write ordering and allocation
     /// lifetime requirements.
     #[doc(hidden)]
-    #[must_use]
     pub unsafe fn from_mtl_buffer(buffer: &ProtocolObject<dyn MTLBuffer>) -> Result<Self, Error> {
         // SAFETY: the caller guarantees a live MTLBuffer; retaining gives this
         // wrapper independent ownership without changing object identity.

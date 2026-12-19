@@ -10,7 +10,7 @@ use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject, Sel};
 use objc2::{msg_send, sel};
-use objc2_foundation::{NSRange, NSString};
+use objc2_foundation::{NSArray, NSRange, NSString};
 use objc2_metal::{
     MTL4BufferRange, MTL4CopySparseBufferMappingOperation, MTL4CopySparseTextureMappingOperation,
     MTL4UpdateSparseBufferMappingOperation, MTL4UpdateSparseTextureMappingOperation, MTLBlitOption,
@@ -586,6 +586,9 @@ impl AvailableCommandBuffer {
             inner: self.inner,
             submission_id: self.submission_id,
             active_encoder: false,
+            allocator: allocator.clone(),
+            retained_resources: Vec::new(),
+            _thread_bound: crate::ThreadBound::new(),
         })
     }
 
@@ -616,9 +619,31 @@ pub struct RecordingCommandBuffer {
     pub(crate) inner: metal4::CommandBuffer,
     submission_id: u64,
     active_encoder: bool,
+    allocator: metal4::CommandAllocator,
+    retained_resources: Vec<Retained<AnyObject>>,
+    _thread_bound: crate::ThreadBound,
 }
 
 impl RecordingCommandBuffer {
+    fn retain_object(&mut self, object: &AnyObject) {
+        // SAFETY: a live Objective-C reference is retained for this submission.
+        let retained = unsafe { Retained::retain(std::ptr::from_ref(object).cast_mut()) }
+            .expect("a valid Objective-C reference is non-null");
+        self.retained_resources.push(retained);
+    }
+
+    /// Retains a buffer until the GPU completes this submission. Residency and
+    /// access synchronization remain the caller's responsibility.
+    pub fn retain_buffer(&mut self, buffer: &super::Buffer) {
+        self.retain_object(buffer.as_any_object());
+    }
+
+    /// Retains a texture until the GPU completes this submission. Residency and
+    /// access synchronization remain the caller's responsibility.
+    pub fn retain_texture(&mut self, texture: &super::Texture) {
+        self.retain_object(texture.as_any_object());
+    }
+
     /// Encodes Metal4FX frame interpolation while this buffer is recording.
     #[doc(hidden)]
     pub fn encode_frame_interpolator(
@@ -856,6 +881,9 @@ impl RecordingCommandBuffer {
         Ok(EndedCommandBuffer {
             inner: self.inner,
             submission_id: self.submission_id,
+            allocator: self.allocator,
+            retained_resources: self.retained_resources,
+            _thread_bound: crate::ThreadBound::new(),
         })
     }
 }
@@ -864,6 +892,9 @@ impl RecordingCommandBuffer {
 pub struct EndedCommandBuffer {
     inner: metal4::CommandBuffer,
     submission_id: u64,
+    allocator: metal4::CommandAllocator,
+    retained_resources: Vec<Retained<AnyObject>>,
+    _thread_bound: crate::ThreadBound,
 }
 
 /// An exclusively borrowed Metal 4 compute encoder.
@@ -3010,11 +3041,25 @@ impl metal4::CommandQueue {
             .iter()
             .map(|buffer| buffer.inner.as_inner() as *const AnyObject)
             .collect();
+        // Metal 4 does not retain command allocators for in-flight work. Keep
+        // each allocator and command buffer alive independently of the Rust
+        // submission token, including when that token is dropped immediately.
+        let keepalive_objects: Vec<&AnyObject> = buffers
+            .iter()
+            .flat_map(|buffer| {
+                [buffer.inner.as_inner(), buffer.allocator.as_inner()]
+                    .into_iter()
+                    .chain(buffer.retained_resources.iter().map(|object| &**object))
+            })
+            .collect();
+        let keepalive = NSArray::from_slice(&keepalive_objects);
         let object = self.as_inner();
-        let options = options
-            .cloned()
-            .map(Ok)
-            .unwrap_or_else(metal4::CommitOptions::new)?;
+        // The exposed options currently have no configurable properties or
+        // user handlers. Use a fresh instance for each commit so its internal
+        // completion handler and retained objects cannot accumulate on a
+        // caller-owned options object reused across submissions.
+        let _ = options;
+        let options = metal4::CommitOptions::new()?;
         require_selector(
             options.as_inner(),
             sel!(addFeedbackHandler:),
@@ -3028,6 +3073,9 @@ impl metal4::CommandQueue {
         let completion: CompletionState = Arc::new((Mutex::new(None), Condvar::new()));
         let callback_state = Arc::clone(&completion);
         let block = RcBlock::new(move |feedback: NonNull<AnyObject>| {
+            // The immutable Foundation array retains its Metal objects until
+            // Metal releases this feedback handler after workload completion.
+            let _ = keepalive.count();
             let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 // SAFETY: Metal invokes this block with a non-null object that
                 // conforms to MTL4CommitFeedback; error is a nullable NSError.
@@ -3785,6 +3833,56 @@ impl metal4::ComputeCommandEncoder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn submitted_work_keeps_allocator_alive_after_token_drop() {
+        let device = crate::Device::system_default().expect("Metal device");
+        let queue = device.new_mtl4_command_queue().expect("Metal 4 queue");
+        let signaler = device.new_mtl4_command_queue().expect("Metal 4 queue");
+        let event = device.new_event().expect("Metal event");
+        let allocator = device.new_mtl4_command_allocator().expect("allocator");
+        let weak_allocator = objc2::rc::Weak::new(allocator.as_inner());
+        let buffer = device
+            .new_buffer(16, super::super::ResourceOptions::ResourceStorageModeShared)
+            .unwrap();
+        let weak_buffer = objc2::rc::Weak::new(buffer.as_any_object());
+        let mut recording = device
+            .new_mtl4_command_buffer()
+            .unwrap()
+            .begin(&allocator, None)
+            .unwrap();
+        recording.retain_buffer(&buffer);
+        drop(buffer);
+        drop(allocator);
+        assert!(
+            weak_allocator.load().is_some(),
+            "recording must retain its allocator"
+        );
+        queue.wait_for_event(&event, 1).unwrap();
+        let pending = queue.submit(vec![recording.end().unwrap()], None).unwrap();
+        assert!(!pending.is_complete().unwrap());
+        drop(pending);
+        let retained_during_execution = weak_allocator.load().is_some();
+        let buffer_retained_during_execution = weak_buffer.load().is_some();
+        signaler.signal_event(&event, 1).unwrap();
+        let tail_allocator = device.new_mtl4_command_allocator().unwrap();
+        let tail = device
+            .new_mtl4_command_buffer()
+            .unwrap()
+            .begin(&tail_allocator, None)
+            .unwrap()
+            .end()
+            .unwrap();
+        queue.submit(vec![tail], None).unwrap().wait().unwrap();
+        assert!(
+            retained_during_execution,
+            "dropping the token released an in-flight allocator"
+        );
+        assert!(
+            buffer_retained_during_execution,
+            "dropping the token released an in-flight buffer"
+        );
+    }
 
     #[test]
     fn dispatch_dimensions_must_be_non_zero() {

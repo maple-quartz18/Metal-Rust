@@ -203,6 +203,18 @@ pub struct RecordingCommandBuffer {
 }
 
 impl RecordingCommandBuffer {
+    /// Keeps a buffer alive through GPU completion, even if the submitted token
+    /// is dropped. The caller must still ensure residency and synchronization.
+    pub fn retain_buffer(&mut self, buffer: &crate::metal::Buffer) {
+        self.inner.retain_buffer(&buffer.inner);
+    }
+
+    /// Keeps a texture alive through GPU completion, even if the submitted token
+    /// is dropped. The caller must still ensure residency and synchronization.
+    pub fn retain_texture(&mut self, texture: &crate::metal::Texture) {
+        self.inner.retain_texture(&texture.inner);
+    }
+
     /// Borrows the internal recording state for crate-private safe adapters.
     pub(crate) fn as_ffi_mut(&mut self) -> &mut metal_rust_ffi::RecordingCommandBuffer {
         &mut self.inner
