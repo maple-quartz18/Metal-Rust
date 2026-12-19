@@ -50,6 +50,9 @@ objc2-quartz-core = { version = "0.3.2", default-features = false, features = [
 ] }
 raw-window-handle = "0.6.2"
 
+[dev-dependencies]
+metal-rust = { version = "=1.0.1", path = "../.." }
+
 [build-dependencies]
 cc = "1"
 
