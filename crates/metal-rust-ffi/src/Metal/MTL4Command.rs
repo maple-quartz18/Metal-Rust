@@ -2959,6 +2959,19 @@ impl SubmittedCommandBuffers {
         self.count
     }
 
+    /// Whether Metal has reported completion, including a failed completion.
+    /// Call `wait` to obtain the completion result once this returns true.
+    pub fn is_complete(&self) -> Result<bool, Error> {
+        let (lock, _) = &*self.completion;
+        match lock.try_lock() {
+            Ok(result) => Ok(result.is_some()),
+            Err(std::sync::TryLockError::WouldBlock) => Ok(false),
+            Err(std::sync::TryLockError::Poisoned(_)) => {
+                Err(Error::unsupported("Metal 4 completion state was poisoned"))
+            }
+        }
+    }
+
     /// Blocks without an async runtime until Metal reports completion.
     pub fn wait(self) -> Result<CompletedCommandBuffers, Error> {
         let (lock, ready) = &*self.completion;
