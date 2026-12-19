@@ -90,7 +90,7 @@ GENERATED_PUBLIC_MODULE = re.compile(r"^generated(?:_[A-Za-z0-9_]+)?$")
 # automatically derived traits; that is handled by --send-sync-policy.
 SEND_SYNC_IMPL_ALLOWLIST: dict[tuple[str, str], tuple[str, str]] = {}
 
-# The only public FFI escape hatches allowed to return objc2 protocol objects.
+# The only public FFI escape hatches allowed to cross the Objective-C boundary.
 # Keep each entry tied to an exact source path, Rust signature, and `# Safety`
 # contract. The safe facade must never re-export these methods.
 AUDITED_FFI_UNSAFE_METHODS: dict[tuple[str, str], tuple[str, str]] = {
