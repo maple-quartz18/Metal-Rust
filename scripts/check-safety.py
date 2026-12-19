@@ -114,6 +114,10 @@ AUDITED_FFI_UNSAFE_METHODS: dict[tuple[str, str], tuple[str, str]] = {
         "Metal/MTLTexture.rs",
         "pubunsafefnfrom_mtl_texture(texture:&ProtocolObject<dynMTLTexture>)->Self{",
     ),
+    ("ComputePipelineState", "from_mtl_compute_pipeline_state"): (
+        "Metal/MTLShader.rs",
+        "pubunsafefnfrom_mtl_compute_pipeline_state(state:&ProtocolObject<dynMTLComputePipelineState>,)->Self{",
+    ),
     ("Drawable", "as_cametal_drawable"): (
         "QuartzCore/CAMetalLayer.rs",
         "pubunsafefnas_cametal_drawable(&self)->&ProtocolObject<dynCAMetalDrawable>{",

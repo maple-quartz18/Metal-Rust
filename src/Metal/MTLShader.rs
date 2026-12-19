@@ -591,6 +591,15 @@ pub struct ComputePipelineState {
 }
 
 impl ComputePipelineState {
+    /// Wraps a compute pipeline imported by the audited FFI boundary.
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn from_ffi_compute_pipeline_state(
+        inner: metal_rust_ffi::ComputePipelineState,
+    ) -> Self {
+        Self { inner }
+    }
+
     /// Returns the execution width reported by Metal.
     #[must_use]
     pub fn execution_width(&self) -> usize {
