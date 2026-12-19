@@ -8,6 +8,10 @@ use objc2::runtime::AnyObject;
 use objc2::{msg_send, sel};
 use objc2_foundation::{NSError, NSString};
 use objc2_metal::MTLResourceID;
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 const MAX_BUFFER_BIND_COUNT: usize = 31;
@@ -167,6 +171,7 @@ pub struct ArgumentTable {
     max_sampler_state_bind_count: usize,
     support_attribute_strides: bool,
     bindings: RetainedBindings,
+    in_flight: Arc<AtomicUsize>,
 }
 
 /// A typed Metal resource accepted by an argument-table buffer slot.
@@ -222,11 +227,25 @@ impl Device {
             max_sampler_state_bind_count: descriptor.max_sampler_state_bind_count,
             support_attribute_strides: descriptor.support_attribute_strides,
             bindings: Rc::new(RefCell::new(HashMap::new())),
+            in_flight: Arc::new(AtomicUsize::new(0)),
         })
     }
 }
 
 impl ArgumentTable {
+    pub(crate) fn flight_counter(&self) -> Arc<AtomicUsize> {
+        Arc::clone(&self.in_flight)
+    }
+
+    fn check_not_in_flight(&self) -> Result<(), Error> {
+        if self.in_flight.load(Ordering::Acquire) != 0 {
+            Err(Error::invalid_argument(
+                "argument table is in use by GPU work",
+            ))
+        } else {
+            Ok(())
+        }
+    }
     fn retain_binding(&self, kind: u8, index: usize, object: &AnyObject) {
         // SAFETY: object is a live, typed Metal object for this synchronous call.
         let owned = unsafe { Retained::retain(std::ptr::from_ref(object).cast_mut()) }
@@ -269,6 +288,7 @@ impl ArgumentTable {
     }
 
     fn check_buffer_index(&self, index: usize) -> Result<(), Error> {
+        self.check_not_in_flight()?;
         if index >= self.max_buffer_bind_count {
             Err(Error::invalid_argument(
                 "buffer binding index exceeds the table descriptor limit",
@@ -279,6 +299,7 @@ impl ArgumentTable {
     }
 
     fn check_texture_index(&self, index: usize) -> Result<(), Error> {
+        self.check_not_in_flight()?;
         if index >= self.max_texture_bind_count {
             Err(Error::invalid_argument(
                 "texture binding index exceeds the table descriptor limit",
@@ -289,6 +310,7 @@ impl ArgumentTable {
     }
 
     fn check_sampler_index(&self, index: usize) -> Result<(), Error> {
+        self.check_not_in_flight()?;
         if index >= self.max_sampler_state_bind_count {
             Err(Error::invalid_argument(
                 "sampler binding index exceeds the table descriptor limit",

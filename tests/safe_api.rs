@@ -1486,6 +1486,50 @@ fn metal4_reused_commit_options_do_not_complete_other_submissions() {
 }
 
 #[test]
+fn metal4_argument_table_rejects_mutation_until_submission_completes() {
+    let device = Device::system_default().expect("default Metal device");
+    let queue = device.new_mtl4_command_queue().unwrap();
+    let signaler = device.new_mtl4_command_queue().unwrap();
+    let gate = device.new_event().unwrap();
+    let allocator = device.new_mtl4_command_allocator().unwrap();
+    let buffer = device.new_buffer(16, ResourceOptions::SHARED).unwrap();
+    let mut descriptor = metal_rust::metal4::ArgumentTableDescriptor::new();
+    descriptor.set_max_buffer_bind_count(1).unwrap();
+    let table = device.new_mtl4_argument_table(&descriptor).unwrap();
+    table.set_buffer(&buffer, 0, 0).unwrap();
+    let alias = table.clone();
+    let mut command = device
+        .new_mtl4_command_buffer()
+        .unwrap()
+        .begin(&allocator, None)
+        .unwrap();
+    let encoder = command.compute_encoder().unwrap();
+    encoder.set_argument_table(Some(&table)).unwrap();
+    encoder.end().unwrap();
+    queue.wait_for_event(&gate, 1).unwrap();
+    let pending = queue.submit(vec![command.end().unwrap()], None).unwrap();
+    let other_allocator = device.new_mtl4_command_allocator().unwrap();
+    let mut other = device
+        .new_mtl4_command_buffer()
+        .unwrap()
+        .begin(&other_allocator, None)
+        .unwrap();
+    let other_encoder = other.compute_encoder().unwrap();
+    other_encoder.set_argument_table(Some(&alias)).unwrap();
+    other_encoder.end().unwrap();
+    signaler
+        .submit(vec![other.end().unwrap()], None)
+        .unwrap()
+        .wait()
+        .unwrap();
+    let rejected = alias.set_buffer(&buffer, 0, 0).is_err();
+    signaler.signal_event(&gate, 1).unwrap();
+    pending.wait().unwrap();
+    assert!(rejected, "an in-flight table accepted a binding update");
+    alias.set_buffer(&buffer, 0, 0).unwrap();
+}
+
+#[test]
 fn metal4_cross_queue_compute_to_indirect_render() {
     use metal_rust::metal::{ResidencyAllocation, ResidencySetDescriptor, Size as MetalSize};
     use metal_rust::metal4::{

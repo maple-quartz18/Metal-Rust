@@ -3146,6 +3146,18 @@ impl metal4::CommandQueue {
         )?;
         let completion: CompletionState = Arc::new((Mutex::new(None), Condvar::new()));
         let callback_state = Arc::clone(&completion);
+        let table_counters: Vec<_> = buffers
+            .iter()
+            .flat_map(|buffer| {
+                buffer
+                    .argument_tables
+                    .iter()
+                    .map(|table| table.flight_counter())
+            })
+            .collect();
+        for counter in &table_counters {
+            counter.fetch_add(1, Ordering::AcqRel);
+        }
         let block = RcBlock::new(move |feedback: NonNull<AnyObject>| {
             // The immutable Foundation array retains its Metal objects until
             // Metal releases this feedback handler after workload completion.
@@ -3158,6 +3170,9 @@ impl metal4::CommandQueue {
                 error.map_or(Ok(()), |error| Err(metal_error(&error)))
             }))
             .unwrap_or_else(|_| Err(Error::unsupported("Metal 4 feedback callback panicked")));
+            for counter in &table_counters {
+                counter.fetch_sub(1, Ordering::AcqRel);
+            }
             let (lock, ready) = &*callback_state;
             if let Ok(mut slot) = lock.lock() {
                 *slot = Some(outcome);
