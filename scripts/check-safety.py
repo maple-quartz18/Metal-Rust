@@ -118,6 +118,10 @@ AUDITED_FFI_UNSAFE_METHODS: dict[tuple[str, str], tuple[str, str]] = {
         "Metal/MTLShader.rs",
         "pubunsafefnfrom_mtl_render_pipeline_state(state:&ProtocolObject<dynMTLRenderPipelineState>,)->Self{",
     ),
+    ("DepthStencilState", "from_mtl_depth_stencil_state"): (
+        "Metal/MTLLibraryAdvanced.rs",
+        "pubunsafefnfrom_mtl_depth_stencil_state(state:&ProtocolObject<dynMTLDepthStencilState>,)->Self{",
+    ),
     ("ComputePipelineState", "from_mtl_compute_pipeline_state"): (
         "Metal/MTLShader.rs",
         "pubunsafefnfrom_mtl_compute_pipeline_state(state:&ProtocolObject<dynMTLComputePipelineState>,)->Self{",
