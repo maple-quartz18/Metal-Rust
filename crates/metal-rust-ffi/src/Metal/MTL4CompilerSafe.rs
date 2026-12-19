@@ -1395,6 +1395,49 @@ impl metal4::RenderPassDescriptor {
         Ok(())
     }
 
+    /// Sets a multisample attachment, optionally loading and preserving its samples.
+    pub fn set_color_attachment_resolve_actions(
+        &self,
+        index: usize,
+        texture: &Texture,
+        resolve_texture: &Texture,
+        clear_color: Option<ClearColor>,
+        store_samples: bool,
+    ) -> Result<(), Error> {
+        if texture.layout().3 <= 1 || resolve_texture.layout().3 != 1 {
+            return Err(Error::invalid_argument(
+                "MSAA resolve requires a multisample source and single-sample target",
+            ));
+        }
+        self.set_color_attachment_with_resolve(
+            index,
+            texture,
+            resolve_texture,
+            clear_color.unwrap_or_else(|| ClearColor::new(0.0, 0.0, 0.0, 0.0)),
+        )?;
+        // SAFETY: the preceding checked setter verifies both selectors and attachment bounds.
+        let attachments: Retained<AnyObject> =
+            unsafe { msg_send![self.as_inner(), colorAttachments] };
+        let attachment: Retained<AnyObject> =
+            unsafe { msg_send![&*attachments, objectAtIndexedSubscript: index] };
+        let load = if clear_color.is_some() {
+            MTLLoadAction::Clear
+        } else {
+            MTLLoadAction::Load
+        };
+        let store = if store_samples {
+            MTLStoreAction::StoreAndMultisampleResolve
+        } else {
+            MTLStoreAction::MultisampleResolve
+        };
+        // SAFETY: selectors and the enum ABIs are checked by set_color_attachment_with_resolve.
+        unsafe {
+            let _: () = msg_send![&*attachment, setLoadAction: load];
+            let _: () = msg_send![&*attachment, setStoreAction: store];
+        }
+        Ok(())
+    }
+
     /// Returns up to `count` programmable sample positions as owned values.
     pub fn sample_positions_vec(
         &self,

@@ -689,6 +689,26 @@ impl RenderPassDescriptor {
             .map_err(Error::from_ffi)
     }
 
+    /// Resolves multisampled color while optionally loading and preserving samples.
+    pub fn set_color_attachment_resolve_actions(
+        &self,
+        index: usize,
+        texture: &Texture,
+        resolve_texture: &Texture,
+        clear_color: Option<crate::metal::ClearColor>,
+        store_samples: bool,
+    ) -> Result<(), Error> {
+        self.inner
+            .set_color_attachment_resolve_actions(
+                index,
+                &texture.inner,
+                &resolve_texture.inner,
+                clear_color,
+                store_samples,
+            )
+            .map_err(Error::from_ffi)
+    }
+
     /// Returns up to `count` programmable sample positions.
     pub fn sample_positions_vec(&self, count: usize) -> Result<Vec<SamplePosition>, Error> {
         self.inner
