@@ -29,6 +29,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let drawable = metal_rust::quartz_core::Drawable::from_ffi_drawable(drawable);
     let texture = drawable.texture();
     let queue = device.new_mtl4_command_queue()?;
+    // SAFETY: the queue stays on this thread, remains live, and this test has sole ownership of submission order.
+    let native_queue = unsafe { queue.as_ffi_command_queue().as_mtl4_command_queue() };
+    // SAFETY: native_queue is live and belongs to the same device and ordered submission stream.
+    let imported_queue =
+        unsafe { metal_rust_ffi::Metal4CommandQueue::from_mtl4_command_queue(native_queue) };
+    // SAFETY: both wrappers are live and used only on their owning thread.
+    assert!(std::ptr::eq(native_queue, unsafe {
+        imported_queue.as_mtl4_command_queue()
+    }));
+    let queue = metal_rust::metal4::CommandQueue::from_ffi_command_queue(imported_queue);
     queue.add_layer_residency_set(&residency)?;
     let pass = metal_rust::metal4::RenderPassDescriptor::new()?;
     pass.set_color_attachment(0, &texture, metal_rust::ClearColor::new(0.2, 0.4, 0.6, 1.0))?;

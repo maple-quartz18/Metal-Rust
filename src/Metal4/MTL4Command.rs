@@ -89,6 +89,20 @@ pub struct CommandQueue {
 }
 
 impl CommandQueue {
+    /// Wraps a queue imported through the audited FFI boundary.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn from_ffi_command_queue(inner: metal_rust_ffi::Metal4CommandQueue) -> Self {
+        Self { inner }
+    }
+
+    /// Borrows the audited FFI queue wrapper for backend interoperation.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn as_ffi_command_queue(&self) -> &metal_rust_ffi::Metal4CommandQueue {
+        &self.inner
+    }
+
     /// Registers a completion callback before committing the batch.
     pub fn submit_with_callback(
         &self,

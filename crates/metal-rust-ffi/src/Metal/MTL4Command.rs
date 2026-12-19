@@ -12,10 +12,11 @@ use objc2::runtime::{AnyObject, ProtocolObject, Sel};
 use objc2::{msg_send, sel};
 use objc2_foundation::{NSArray, NSRange, NSString};
 use objc2_metal::{
-    MTL4BufferRange, MTL4CopySparseBufferMappingOperation, MTL4CopySparseTextureMappingOperation,
-    MTL4UpdateSparseBufferMappingOperation, MTL4UpdateSparseTextureMappingOperation, MTLBlitOption,
-    MTLBuffer, MTLDevice, MTLDrawable, MTLIndexType, MTLScissorRect, MTLSize,
-    MTLSparseTextureMappingMode, MTLVertexAmplificationViewMapping, MTLViewport,
+    MTL4BufferRange, MTL4CommandQueue, MTL4CopySparseBufferMappingOperation,
+    MTL4CopySparseTextureMappingOperation, MTL4UpdateSparseBufferMappingOperation,
+    MTL4UpdateSparseTextureMappingOperation, MTLBlitOption, MTLBuffer, MTLDevice, MTLDrawable,
+    MTLIndexType, MTLScissorRect, MTLSize, MTLSparseTextureMappingMode,
+    MTLVertexAmplificationViewMapping, MTLViewport,
 };
 
 use super::generated_object_types::{metal, metal4, metal4_fx};
@@ -2870,6 +2871,37 @@ pub struct Metal4CommandQueue {
 }
 
 impl Metal4CommandQueue {
+    /// Retains a native Metal 4 queue for ordered backend interoperation.
+    ///
+    /// # Safety
+    /// The queue must be live, remain on its owning thread, belong to the
+    /// originating device, and all submissions and drawable operations must
+    /// be coordinated with its other users.
+    #[doc(hidden)]
+    #[must_use]
+    pub unsafe fn from_mtl4_command_queue(queue: &ProtocolObject<dyn MTL4CommandQueue>) -> Self {
+        // SAFETY: the caller supplies a live native queue and the wrapper retains it.
+        let queue =
+            unsafe { Retained::retain(std::ptr::from_ref(queue).cast::<AnyObject>().cast_mut()) }
+                .expect("live Metal 4 queue");
+        Self::from_generated(metal4::CommandQueue::from_inner(queue))
+    }
+
+    /// Borrows the native queue for coordinated backend interoperation.
+    ///
+    /// # Safety
+    /// The caller must preserve the queue's owning thread and device, retain
+    /// it before this wrapper is dropped, and coordinate all GPU operations.
+    #[doc(hidden)]
+    #[must_use]
+    pub unsafe fn as_mtl4_command_queue(&self) -> &ProtocolObject<dyn MTL4CommandQueue> {
+        // SAFETY: this wrapper contains the same Objective-C MTL4CommandQueue object.
+        unsafe {
+            &*std::ptr::from_ref(self.inner.as_inner())
+                .cast::<ProtocolObject<dyn MTL4CommandQueue>>()
+        }
+    }
+
     pub(crate) const fn from_generated(inner: metal4::CommandQueue) -> Self {
         Self { inner }
     }
