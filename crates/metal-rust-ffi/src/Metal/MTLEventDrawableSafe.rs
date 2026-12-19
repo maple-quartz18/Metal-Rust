@@ -26,6 +26,18 @@ fn responds_to(object: &AnyObject, selector: Sel) -> bool {
 }
 
 impl SharedEvent {
+    /// Retains an existing native shared event for interoperation.
+    ///
+    /// # Safety
+    /// The event must be live and callers must uphold device, thread, and GPU ordering contracts.
+    #[doc(hidden)]
+    pub unsafe fn from_retained_mtl_shared_event(
+        inner: Retained<ProtocolObject<dyn MTLSharedEvent>>,
+    ) -> Self {
+        // SAFETY: a retained typed MTLSharedEvent can be type-erased without changing its owner.
+        Self::from_inner(unsafe { Retained::cast_unchecked(inner) })
+    }
+
     /// Borrows the retained shared event for HAL queue synchronization.
     #[doc(hidden)]
     #[must_use]
