@@ -46,6 +46,8 @@ impl PixelFormat {
     pub const DEPTH32_FLOAT: Self = Self(252);
     /// Eight-bit stencil format.
     pub const STENCIL8: Self = Self(253);
+    /// Combined 32-bit floating-point depth and 8-bit stencil format.
+    pub const DEPTH32_FLOAT_STENCIL8: Self = Self(260);
 
     pub(crate) const fn as_objc(self) -> MTLPixelFormat {
         MTLPixelFormat(self.0 as _)

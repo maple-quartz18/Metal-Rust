@@ -1202,7 +1202,249 @@ impl metal4::StitchedFunctionDescriptor {
     }
 }
 
+fn set_render_attachment_subresource(
+    attachment: &AnyObject,
+    texture: &Texture,
+    level: usize,
+    slice: usize,
+) -> Result<(), Error> {
+    use crate::metal::TextureType;
+    let (_, layers, levels, _) = texture.layout();
+    let valid_slice = match texture.texture_type()? {
+        TextureType::D2 | TextureType::D2Multisample => slice == 0,
+        TextureType::D2Array | TextureType::D2MultisampleArray => slice < layers,
+        _ => false,
+    };
+    if level >= levels || !valid_slice {
+        return Err(Error::invalid_argument(
+            "invalid 2D render attachment subresource",
+        ));
+    }
+    for selector in [sel!(texture), sel!(setLevel:), sel!(setSlice:)] {
+        if !attachment.responds_to(selector) {
+            return Err(Error::unsupported(
+                "render attachment subresource selector unavailable",
+            ));
+        }
+    }
+    // SAFETY: the checked getter returns the attachment's nullable Metal texture.
+    let bound: Option<Retained<AnyObject>> = unsafe { msg_send![attachment, texture] };
+    if !bound
+        .as_ref()
+        .is_some_and(|bound| std::ptr::eq(&**bound, texture.as_any_object()))
+    {
+        return Err(Error::invalid_argument("attachment texture does not match"));
+    }
+    // SAFETY: both setters were checked, values are in bounds, and NSUInteger is usize.
+    unsafe {
+        let _: () = msg_send![attachment, setLevel: level];
+        let _: () = msg_send![attachment, setSlice: slice];
+    }
+    Ok(())
+}
+
 impl metal4::RenderPassDescriptor {
+    /// Selects a mip and array slice of the texture already bound to a color attachment.
+    pub fn set_color_attachment_subresource(
+        &self,
+        index: usize,
+        texture: &Texture,
+        level: usize,
+        slice: usize,
+    ) -> Result<(), Error> {
+        if index >= 8 || !self.as_inner().responds_to(sel!(colorAttachments)) {
+            return Err(Error::invalid_argument(
+                "invalid Metal 4 color attachment index",
+            ));
+        }
+        // SAFETY: the checked selector returns the attachment descriptor array.
+        let attachments: Retained<AnyObject> =
+            unsafe { msg_send![self.as_inner(), colorAttachments] };
+        if !attachments.responds_to(sel!(objectAtIndexedSubscript:)) {
+            return Err(Error::unsupported("color attachment indexing unavailable"));
+        }
+        // SAFETY: Metal has eight color slots and index is checked above.
+        let attachment: Retained<AnyObject> =
+            unsafe { msg_send![&*attachments, objectAtIndexedSubscript: index] };
+        set_render_attachment_subresource(&attachment, texture, level, slice)
+    }
+
+    /// Selects a mip and array slice of the texture already bound to the depth attachment.
+    pub fn set_depth_attachment_subresource(
+        &self,
+        texture: &Texture,
+        level: usize,
+        slice: usize,
+    ) -> Result<(), Error> {
+        if !self.as_inner().responds_to(sel!(depthAttachment)) {
+            return Err(Error::unsupported("depth attachment unavailable"));
+        }
+        // SAFETY: the checked selector returns the depth attachment descriptor.
+        let attachment: Retained<AnyObject> =
+            unsafe { msg_send![self.as_inner(), depthAttachment] };
+        set_render_attachment_subresource(&attachment, texture, level, slice)
+    }
+
+    /// Selects a mip and array slice of the texture bound to the stencil attachment.
+    pub fn set_stencil_attachment_subresource(
+        &self,
+        texture: &Texture,
+        level: usize,
+        slice: usize,
+    ) -> Result<(), Error> {
+        if !self.as_inner().responds_to(sel!(stencilAttachment)) {
+            return Err(Error::unsupported("stencil attachment unavailable"));
+        }
+        // SAFETY: the checked selector returns the stencil attachment descriptor.
+        let attachment: Retained<AnyObject> =
+            unsafe { msg_send![self.as_inner(), stencilAttachment] };
+        set_render_attachment_subresource(&attachment, texture, level, slice)
+    }
+
+    /// Loads and stores a stencil attachment with a supported stencil format.
+    pub fn set_stencil_attachment_load(&self, texture: &Texture) -> Result<(), Error> {
+        if !matches!(
+            texture.pixel_format(),
+            crate::metal::PixelFormat::STENCIL8 | crate::metal::PixelFormat::DEPTH32_FLOAT_STENCIL8
+        ) {
+            return Err(Error::invalid_argument(
+                "stencil attachment must use Stencil8 or Depth32Float_Stencil8",
+            ));
+        }
+        let descriptor = self.as_inner();
+        if !descriptor.responds_to(sel!(stencilAttachment)) {
+            return Err(Error::unsupported("MTL4 stencil attachment unavailable"));
+        }
+        // SAFETY: the checked selector returns a stencil attachment descriptor.
+        let attachment: Retained<AnyObject> = unsafe { msg_send![descriptor, stencilAttachment] };
+        for selector in [
+            sel!(setTexture:),
+            sel!(setLevel:),
+            sel!(setSlice:),
+            sel!(setLoadAction:),
+            sel!(setStoreAction:),
+        ] {
+            if !attachment.responds_to(selector) {
+                return Err(Error::unsupported(
+                    "MTL4 stencil attachment setter unavailable",
+                ));
+            }
+        }
+        // SAFETY: checked selectors use a live texture and the SDK-declared integer enums.
+        unsafe {
+            let _: () = msg_send![&*attachment, setTexture: texture.as_any_object()];
+            let _: () = msg_send![&*attachment, setLevel: 0usize];
+            let _: () = msg_send![&*attachment, setSlice: 0usize];
+            let _: () = msg_send![&*attachment, setLoadAction: MTLLoadAction::Load];
+            let _: () = msg_send![&*attachment, setStoreAction: MTLStoreAction::Store];
+        }
+        Ok(())
+    }
+
+    /// Clears and stores a stencil attachment.
+    pub fn set_stencil_attachment_clear(&self, texture: &Texture, clear: u32) -> Result<(), Error> {
+        self.set_stencil_attachment_load(texture)?;
+        // SAFETY: the load method checked the descriptor's stencil getter.
+        let attachment: Retained<AnyObject> =
+            unsafe { msg_send![self.as_inner(), stencilAttachment] };
+        if !attachment.responds_to(sel!(setClearStencil:)) {
+            return Err(Error::unsupported("MTL4 stencil clear setter unavailable"));
+        }
+        // SAFETY: the selector is checked and clearStencil uses the SDK's uint32 ABI.
+        unsafe {
+            let _: () = msg_send![&*attachment, setClearStencil: clear];
+            let _: () = msg_send![&*attachment, setLoadAction: MTLLoadAction::Clear];
+        }
+        Ok(())
+    }
+
+    /// Loads and stores an existing color attachment.
+    pub fn set_color_attachment_load(&self, index: usize, texture: &Texture) -> Result<(), Error> {
+        self.set_color_attachment(index, texture, ClearColor::new(0.0, 0.0, 0.0, 0.0))?;
+        // SAFETY: set_color_attachment validated the array and index, and retained
+        // the attachment through this setter call.
+        let attachments: Retained<AnyObject> =
+            unsafe { msg_send![self.as_inner(), colorAttachments] };
+        let attachment: Retained<AnyObject> =
+            unsafe { msg_send![&*attachments, objectAtIndexedSubscript: index] };
+        // SAFETY: set_color_attachment checked this selector and the enum matches Metal's ABI.
+        unsafe {
+            let _: () = msg_send![&*attachment, setLoadAction: MTLLoadAction::Load];
+        }
+        Ok(())
+    }
+
+    /// Loads and stores an existing Depth32Float attachment.
+    pub fn set_depth32_attachment_load(&self, texture: &Texture) -> Result<(), Error> {
+        if !matches!(
+            texture.pixel_format(),
+            crate::metal::PixelFormat::DEPTH32_FLOAT
+                | crate::metal::PixelFormat::DEPTH32_FLOAT_STENCIL8
+        ) {
+            return Err(Error::invalid_argument(
+                "depth attachment must use Depth32Float or Depth32Float_Stencil8",
+            ));
+        }
+        let descriptor = self.as_inner();
+        if !descriptor.responds_to(sel!(depthAttachment)) {
+            return Err(Error::unsupported(
+                "MTL4RenderPassDescriptor depth attachment is unavailable",
+            ));
+        }
+        // SAFETY: the selector is checked and the SDK declares an attachment descriptor.
+        let attachment: Retained<AnyObject> = unsafe { msg_send![descriptor, depthAttachment] };
+        for selector in [
+            sel!(setTexture:),
+            sel!(setLevel:),
+            sel!(setSlice:),
+            sel!(setLoadAction:),
+            sel!(setStoreAction:),
+        ] {
+            if !attachment.responds_to(selector) {
+                return Err(Error::unsupported(
+                    "MTL4 depth attachment setter is unavailable",
+                ));
+            }
+        }
+        // SAFETY: setters are checked; texture and the load/store enums match the SDK ABI.
+        unsafe {
+            let _: () = msg_send![&*attachment, setTexture: texture.as_any_object()];
+            let _: () = msg_send![&*attachment, setLevel: 0usize];
+            let _: () = msg_send![&*attachment, setSlice: 0usize];
+            let _: () = msg_send![&*attachment, setLoadAction: MTLLoadAction::Load];
+            let _: () = msg_send![&*attachment, setStoreAction: MTLStoreAction::Store];
+        }
+        Ok(())
+    }
+
+    /// Clears and stores a Depth32Float attachment.
+    pub fn set_depth32_attachment_clear(
+        &self,
+        texture: &Texture,
+        clear_depth: f64,
+    ) -> Result<(), Error> {
+        if !clear_depth.is_finite() || !(0.0..=1.0).contains(&clear_depth) {
+            return Err(Error::invalid_argument(
+                "depth clear value must be finite and between zero and one",
+            ));
+        }
+        self.set_depth32_attachment_load(texture)?;
+        // SAFETY: set_depth32_attachment_load checked this property and the attachment setters.
+        let attachment: Retained<AnyObject> =
+            unsafe { msg_send![self.as_inner(), depthAttachment] };
+        if !attachment.responds_to(sel!(setClearDepth:)) {
+            return Err(Error::unsupported(
+                "MTL4 depth attachment clear setter is unavailable",
+            ));
+        }
+        // SAFETY: selectors are checked and clearDepth uses the SDK's double ABI.
+        unsafe {
+            let _: () = msg_send![&*attachment, setClearDepth: clear_depth];
+            let _: () = msg_send![&*attachment, setLoadAction: MTLLoadAction::Clear];
+        }
+        Ok(())
+    }
+
     /// Sets a checked color attachment using a clear load and store action.
     pub fn set_color_attachment(
         &self,
@@ -1229,6 +1471,8 @@ impl metal4::RenderPassDescriptor {
             unsafe { msg_send![&*attachments, objectAtIndexedSubscript: index] };
         for (selector, operation) in [
             (sel!(setTexture:), "MTL4 color attachment texture"),
+            (sel!(setLevel:), "MTL4 color attachment mip level"),
+            (sel!(setSlice:), "MTL4 color attachment slice"),
             (sel!(setLoadAction:), "MTL4 color attachment load action"),
             (sel!(setStoreAction:), "MTL4 color attachment store action"),
             (sel!(setClearColor:), "MTL4 color attachment clear color"),
@@ -1241,6 +1485,8 @@ impl metal4::RenderPassDescriptor {
         // and the load/store enums and clear-color struct match their ObjC ABI.
         unsafe {
             let _: () = msg_send![&*attachment, setTexture: texture.as_any_object()];
+            let _: () = msg_send![&*attachment, setLevel: 0usize];
+            let _: () = msg_send![&*attachment, setSlice: 0usize];
             let _: () = msg_send![&*attachment, setLoadAction: MTLLoadAction::Clear];
             let _: () = msg_send![&*attachment, setStoreAction: MTLStoreAction::Store];
             let _: () = msg_send![&*attachment, setClearColor: MTLClearColor {
@@ -1290,7 +1536,11 @@ impl metal4::RenderPassDescriptor {
             unsafe { msg_send![&*attachments, objectAtIndexedSubscript: index] };
         for (selector, operation) in [
             (sel!(setTexture:), "MTL4 MSAA attachment texture"),
+            (sel!(setLevel:), "MTL4 MSAA attachment mip level"),
+            (sel!(setSlice:), "MTL4 MSAA attachment slice"),
             (sel!(setResolveTexture:), "MTL4 MSAA resolve texture"),
+            (sel!(setResolveLevel:), "MTL4 MSAA resolve mip level"),
+            (sel!(setResolveSlice:), "MTL4 MSAA resolve slice"),
             (sel!(setLoadAction:), "MTL4 MSAA load action"),
             (sel!(setStoreAction:), "MTL4 MSAA store action"),
             (sel!(setClearColor:), "MTL4 MSAA clear color"),
@@ -1303,7 +1553,11 @@ impl metal4::RenderPassDescriptor {
         // and source/resolve textures obey Metal's documented MSAA constraints.
         unsafe {
             let _: () = msg_send![&*attachment, setTexture: texture.as_any_object()];
+            let _: () = msg_send![&*attachment, setLevel: 0usize];
+            let _: () = msg_send![&*attachment, setSlice: 0usize];
             let _: () = msg_send![&*attachment, setResolveTexture: resolve_texture.as_any_object()];
+            let _: () = msg_send![&*attachment, setResolveLevel: 0usize];
+            let _: () = msg_send![&*attachment, setResolveSlice: 0usize];
             let _: () = msg_send![&*attachment, setLoadAction: MTLLoadAction::Clear];
             let _: () = msg_send![&*attachment, setStoreAction: MTLStoreAction::MultisampleResolve];
             let _: () = msg_send![&*attachment, setClearColor: MTLClearColor {
@@ -1312,6 +1566,49 @@ impl metal4::RenderPassDescriptor {
                 blue: clear_color.blue,
                 alpha: clear_color.alpha,
             }];
+        }
+        Ok(())
+    }
+
+    /// Sets a multisample attachment, optionally loading and preserving its samples.
+    pub fn set_color_attachment_resolve_actions(
+        &self,
+        index: usize,
+        texture: &Texture,
+        resolve_texture: &Texture,
+        clear_color: Option<ClearColor>,
+        store_samples: bool,
+    ) -> Result<(), Error> {
+        if texture.layout().3 <= 1 || resolve_texture.layout().3 != 1 {
+            return Err(Error::invalid_argument(
+                "MSAA resolve requires a multisample source and single-sample target",
+            ));
+        }
+        self.set_color_attachment_with_resolve(
+            index,
+            texture,
+            resolve_texture,
+            clear_color.unwrap_or_else(|| ClearColor::new(0.0, 0.0, 0.0, 0.0)),
+        )?;
+        // SAFETY: the preceding checked setter verifies both selectors and attachment bounds.
+        let attachments: Retained<AnyObject> =
+            unsafe { msg_send![self.as_inner(), colorAttachments] };
+        let attachment: Retained<AnyObject> =
+            unsafe { msg_send![&*attachments, objectAtIndexedSubscript: index] };
+        let load = if clear_color.is_some() {
+            MTLLoadAction::Clear
+        } else {
+            MTLLoadAction::Load
+        };
+        let store = if store_samples {
+            MTLStoreAction::StoreAndMultisampleResolve
+        } else {
+            MTLStoreAction::MultisampleResolve
+        };
+        // SAFETY: selectors and the enum ABIs are checked by set_color_attachment_with_resolve.
+        unsafe {
+            let _: () = msg_send![&*attachment, setLoadAction: load];
+            let _: () = msg_send![&*attachment, setStoreAction: store];
         }
         Ok(())
     }

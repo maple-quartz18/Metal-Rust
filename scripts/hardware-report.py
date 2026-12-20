@@ -16,6 +16,16 @@ GENERATED_HARDWARE_REPORT_PATHS = ('tools/metal4-window-smoke/target/',)
 # Only declarations explicitly exercised by these scenarios are marked. A
 # passing scenario does not prove every input or all devices for that API.
 EXERCISED = {
+    'metal::Device::new_indirect_command_buffer': 'metal4_gpu_generated_indirect_command_buffer_range_draws_selected_command',
+    'metal::IndirectCommandBufferDescriptor::set_command_types': 'metal4_gpu_generated_indirect_command_buffer_range_draws_selected_command',
+    'metal::IndirectCommandBuffer::with_indirect_render_command': 'metal4_gpu_generated_indirect_command_buffer_range_draws_selected_command',
+    'metal::IndirectRenderCommandRecording::set_render_pipeline_state': 'metal4_gpu_generated_indirect_command_buffer_range_draws_selected_command',
+    'metal::IndirectRenderCommandRecording::draw_indexed_primitives': 'metal4_gpu_generated_indirect_command_buffer_range_draws_selected_command',
+    'metal::ResidencySet::add_allocations': 'metal4_gpu_generated_indirect_command_buffer_range_draws_selected_command',
+    'metal::ResidencySet::commit': 'metal4_gpu_generated_indirect_command_buffer_range_draws_selected_command',
+    'metal4::IndirectCommandBufferSupportState': 'metal4_gpu_generated_indirect_command_buffer_range_draws_selected_command',
+    'metal4::RenderPipelineDescriptor::set_support_indirect_command_buffers': 'metal4_gpu_generated_indirect_command_buffer_range_draws_selected_command',
+    'metal4::RecordingRenderEncoder::execute_commands_indirect': 'metal4_gpu_generated_indirect_command_buffer_range_draws_selected_command',
     'metal4::ArgumentTable::set_buffer': 'metal4_cross_queue_compute_to_indirect_render',
     'metal4::ArgumentTableDescriptor::set_max_buffer_bind_count': 'metal4_compiler_render_triangle_readback',
     'metal4::ArgumentTable::set_texture': 'metal4_compute_texture_argument_table_readback',

@@ -22,6 +22,14 @@ impl Buffer {
         Self { inner }
     }
 
+    /// Reconstructs the safe owner for a buffer imported through the audited
+    /// `metal-rust-ffi` interoperability boundary.
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn from_ffi_buffer(inner: metal_rust_ffi::Buffer) -> Self {
+        Self::from_ffi(inner)
+    }
+
     /// Returns the byte length of the buffer.
     #[must_use]
     pub fn length(&self) -> usize {

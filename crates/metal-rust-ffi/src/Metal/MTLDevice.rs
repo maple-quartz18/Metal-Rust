@@ -141,6 +141,28 @@ impl Device {
         }
     }
 
+    /// Imports a borrowed native device and retains the same Objective-C object.
+    ///
+    /// This is intended for audited backend interoperation (for example, a HAL
+    /// wrapping an existing device). It does not create a new GPU device and does
+    /// not make the native object safe to use from another thread.
+    ///
+    /// # Safety
+    ///
+    /// `device` must be a live object that conforms to `MTLDevice` for the duration
+    /// of this call. The caller must preserve the device's thread-affinity contract,
+    /// and all queues and resources used with the returned wrapper must belong to
+    /// this exact native device.
+    pub unsafe fn from_mtl_device(device: &ProtocolObject<dyn MTLDevice>) -> Self {
+        // SAFETY: the caller guarantees a live MTLDevice object; retaining it gives
+        // this wrapper an independent +1 while preserving Objective-C identity.
+        let inner = unsafe {
+            Retained::retain(std::ptr::from_ref(device).cast_mut())
+                .expect("a valid MTLDevice reference is non-null")
+        };
+        Self::from_inner(inner)
+    }
+
     /// Returns a borrowed reference to the underlying Metal device protocol object.
     ///
     /// This escape hatch is for audited low-level interoperation such as

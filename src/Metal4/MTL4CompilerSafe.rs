@@ -568,9 +568,20 @@ impl RenderPipelineColorAttachmentDescriptorArray {
 }
 
 impl RenderPipelineDescriptor {
+    /// Returns the inherited pipeline descriptor for labels and shared options.
+    pub fn as_pipeline_descriptor(&self) -> crate::metal4::PipelineDescriptor {
+        crate::metal4::PipelineDescriptor::from_ffi(self.inner.as_pipeline_descriptor())
+    }
     /// Restores all render-pipeline properties to Metal defaults.
     pub fn reset_safe(&self) -> Result<(), Error> {
         self.inner.reset_safe().map_err(Error::from_ffi)
+    }
+}
+
+impl ComputePipelineDescriptor {
+    /// Returns the inherited pipeline descriptor for labels and shared options.
+    pub fn as_pipeline_descriptor(&self) -> crate::metal4::PipelineDescriptor {
+        crate::metal4::PipelineDescriptor::from_ffi(self.inner.as_pipeline_descriptor())
     }
 }
 
@@ -634,6 +645,82 @@ impl StitchedFunctionDescriptor {
 }
 
 impl RenderPassDescriptor {
+    /// Selects the mip and array slice of the texture already bound to a color attachment.
+    pub fn set_color_attachment_subresource(
+        &self,
+        index: usize,
+        texture: &Texture,
+        level: usize,
+        slice: usize,
+    ) -> Result<(), Error> {
+        self.inner
+            .set_color_attachment_subresource(index, &texture.inner, level, slice)
+            .map_err(Error::from_ffi)
+    }
+
+    /// Selects the mip and array slice of the texture already bound to the depth attachment.
+    pub fn set_depth_attachment_subresource(
+        &self,
+        texture: &Texture,
+        level: usize,
+        slice: usize,
+    ) -> Result<(), Error> {
+        self.inner
+            .set_depth_attachment_subresource(&texture.inner, level, slice)
+            .map_err(Error::from_ffi)
+    }
+
+    /// Selects the mip and array slice of the texture bound to the stencil attachment.
+    pub fn set_stencil_attachment_subresource(
+        &self,
+        texture: &Texture,
+        level: usize,
+        slice: usize,
+    ) -> Result<(), Error> {
+        self.inner
+            .set_stencil_attachment_subresource(&texture.inner, level, slice)
+            .map_err(Error::from_ffi)
+    }
+
+    /// Loads and stores a Stencil8 or Depth32Float_Stencil8 attachment.
+    pub fn set_stencil_attachment_load(&self, texture: &Texture) -> Result<(), Error> {
+        self.inner
+            .set_stencil_attachment_load(&texture.inner)
+            .map_err(Error::from_ffi)
+    }
+
+    /// Clears and stores a Stencil8 or Depth32Float_Stencil8 attachment.
+    pub fn set_stencil_attachment_clear(&self, texture: &Texture, clear: u32) -> Result<(), Error> {
+        self.inner
+            .set_stencil_attachment_clear(&texture.inner, clear)
+            .map_err(Error::from_ffi)
+    }
+
+    /// Loads and stores an existing color attachment.
+    pub fn set_color_attachment_load(&self, index: usize, texture: &Texture) -> Result<(), Error> {
+        self.inner
+            .set_color_attachment_load(index, &texture.inner)
+            .map_err(Error::from_ffi)
+    }
+
+    /// Loads and stores an existing Depth32Float attachment.
+    pub fn set_depth32_attachment_load(&self, texture: &Texture) -> Result<(), Error> {
+        self.inner
+            .set_depth32_attachment_load(&texture.inner)
+            .map_err(Error::from_ffi)
+    }
+
+    /// Clears and stores a Depth32Float attachment.
+    pub fn set_depth32_attachment_clear(
+        &self,
+        texture: &Texture,
+        clear_depth: f64,
+    ) -> Result<(), Error> {
+        self.inner
+            .set_depth32_attachment_clear(&texture.inner, clear_depth)
+            .map_err(Error::from_ffi)
+    }
+
     /// Sets a checked color attachment with a clear load action and stored result.
     pub fn set_color_attachment(
         &self,
@@ -660,6 +747,26 @@ impl RenderPassDescriptor {
                 &texture.inner,
                 &resolve_texture.inner,
                 clear_color,
+            )
+            .map_err(Error::from_ffi)
+    }
+
+    /// Resolves multisampled color while optionally loading and preserving samples.
+    pub fn set_color_attachment_resolve_actions(
+        &self,
+        index: usize,
+        texture: &Texture,
+        resolve_texture: &Texture,
+        clear_color: Option<crate::metal::ClearColor>,
+        store_samples: bool,
+    ) -> Result<(), Error> {
+        self.inner
+            .set_color_attachment_resolve_actions(
+                index,
+                &texture.inner,
+                &resolve_texture.inner,
+                clear_color,
+                store_samples,
             )
             .map_err(Error::from_ffi)
     }

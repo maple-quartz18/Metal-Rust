@@ -25,6 +25,7 @@ fn skipped(reason: impl std::fmt::Display) {
     eprintln!("HARDWARE_SKIP: {reason}");
 }
 
+assert_not_impl_any!(metal_rust::quartz_core::LayerResidencySet: Send, Sync);
 assert_not_impl_any!(metal_rust::Device: Send, Sync);
 assert_not_impl_any!(metal_rust::CommandQueue: Send, Sync);
 assert_not_impl_any!(metal_rust::Library: Send, Sync);
@@ -33,6 +34,176 @@ assert_not_impl_any!(metal_rust::ComputePipelineState: Send, Sync);
 assert_not_impl_any!(metal_rust::Buffer: Send, Sync);
 assert_not_impl_any!(metal_rust::Texture: Send, Sync);
 assert_not_impl_any!(metal_rust::CommandBuffer: Send, Sync);
+
+#[test]
+fn metal4_render_attachment_subresources_validate_the_bound_texture() {
+    let Some(device) = Device::system_default() else {
+        skipped("no Metal device");
+        return;
+    };
+    let make_texture = |format| {
+        let desc = TextureDescriptor::new_2d(
+            format,
+            4,
+            4,
+            ResourceOptions::PRIVATE,
+            TextureUsage::RENDER_TARGET,
+        )
+        .unwrap();
+        desc.set_texture_type(metal_rust::metal::TextureType::D2Array);
+        desc.set_array_length(2).unwrap();
+        desc.set_mipmap_level_count(3).unwrap();
+        device.new_texture(&desc).unwrap()
+    };
+    let color = make_texture(PixelFormat::RGBA8_UNORM);
+    let other = make_texture(PixelFormat::RGBA8_UNORM);
+    let depth = make_texture(PixelFormat::DEPTH32_FLOAT);
+    let stencil = make_texture(PixelFormat::STENCIL8);
+    let combined = make_texture(PixelFormat::DEPTH32_FLOAT_STENCIL8);
+    let pass = metal_rust::metal4::RenderPassDescriptor::new().unwrap();
+    pass.set_color_attachment(0, &color, ClearColor::new(0.0, 0.0, 0.0, 1.0))
+        .unwrap();
+    pass.set_color_attachment_subresource(0, &color, 1, 1)
+        .unwrap();
+    assert_eq!(
+        pass.set_color_attachment_subresource(0, &other, 1, 1)
+            .unwrap_err()
+            .kind(),
+        ErrorKind::InvalidArgument
+    );
+    assert_eq!(
+        pass.set_color_attachment_subresource(0, &color, 3, 0)
+            .unwrap_err()
+            .kind(),
+        ErrorKind::InvalidArgument
+    );
+    assert_eq!(
+        pass.set_color_attachment_subresource(0, &color, 0, 2)
+            .unwrap_err()
+            .kind(),
+        ErrorKind::InvalidArgument
+    );
+    pass.set_depth32_attachment_clear(&depth, 1.0).unwrap();
+    pass.set_depth_attachment_subresource(&depth, 1, 1).unwrap();
+    assert_eq!(
+        pass.set_depth_attachment_subresource(&depth, 0, 2)
+            .unwrap_err()
+            .kind(),
+        ErrorKind::InvalidArgument
+    );
+    pass.set_stencil_attachment_clear(&stencil, 17).unwrap();
+    pass.set_stencil_attachment_subresource(&stencil, 1, 1)
+        .unwrap();
+    assert_eq!(
+        pass.set_stencil_attachment_subresource(&combined, 1, 1)
+            .unwrap_err()
+            .kind(),
+        ErrorKind::InvalidArgument
+    );
+    assert_eq!(
+        pass.set_stencil_attachment_subresource(&stencil, 0, 2)
+            .unwrap_err()
+            .kind(),
+        ErrorKind::InvalidArgument
+    );
+    assert_eq!(
+        pass.set_stencil_attachment_load(&color).unwrap_err().kind(),
+        ErrorKind::InvalidArgument
+    );
+    pass.set_depth32_attachment_clear(&combined, 1.0).unwrap();
+    pass.set_stencil_attachment_load(&combined).unwrap();
+    pass.set_depth_attachment_subresource(&combined, 1, 1)
+        .unwrap();
+    pass.set_stencil_attachment_subresource(&combined, 1, 1)
+        .unwrap();
+}
+
+#[test]
+fn metal4_pipeline_descriptor_views_share_labels() {
+    let compute = metal_rust::metal4::ComputePipelineDescriptor::new().unwrap();
+    compute
+        .as_pipeline_descriptor()
+        .set_label("compute view")
+        .unwrap();
+    assert_eq!(
+        compute.as_pipeline_descriptor().label().unwrap().as_deref(),
+        Some("compute view")
+    );
+    let render = metal_rust::metal4::RenderPipelineDescriptor::new().unwrap();
+    render
+        .as_pipeline_descriptor()
+        .set_label("render view")
+        .unwrap();
+    assert_eq!(
+        render.as_pipeline_descriptor().label().unwrap().as_deref(),
+        Some("render view")
+    );
+}
+
+#[test]
+fn metal4_rebinding_render_attachments_resets_subresources() {
+    use metal_rust::metal::{ResidencyAllocation, ResidencySetDescriptor, TextureType};
+    let Some(device) = Device::system_default() else {
+        skipped("no Metal device");
+        return;
+    };
+    let make_texture = |format, array| {
+        let size = if array { 4 } else { 1 };
+        let desc = TextureDescriptor::new_2d(
+            format,
+            size,
+            size,
+            ResourceOptions::PRIVATE,
+            TextureUsage::RENDER_TARGET,
+        )
+        .unwrap();
+        if array {
+            desc.set_texture_type(TextureType::D2Array);
+            desc.set_array_length(2).unwrap();
+            desc.set_mipmap_level_count(2).unwrap();
+        }
+        device.new_texture(&desc).unwrap()
+    };
+    let old_color = make_texture(PixelFormat::RGBA8_UNORM, true);
+    let old_depth = make_texture(PixelFormat::DEPTH32_FLOAT, true);
+    let new_color = make_texture(PixelFormat::RGBA8_UNORM, false);
+    let new_depth = make_texture(PixelFormat::DEPTH32_FLOAT, false);
+    let pass = metal_rust::metal4::RenderPassDescriptor::new().unwrap();
+    pass.set_color_attachment(0, &old_color, ClearColor::new(0.0, 0.0, 0.0, 1.0))
+        .unwrap();
+    pass.set_color_attachment_subresource(0, &old_color, 1, 1)
+        .unwrap();
+    pass.set_depth32_attachment_clear(&old_depth, 1.0).unwrap();
+    pass.set_depth_attachment_subresource(&old_depth, 1, 1)
+        .unwrap();
+    pass.set_color_attachment(0, &new_color, ClearColor::new(1.0, 0.0, 0.0, 1.0))
+        .unwrap();
+    pass.set_depth32_attachment_clear(&new_depth, 1.0).unwrap();
+    let residency = device
+        .new_residency_set(&ResidencySetDescriptor::new().unwrap())
+        .unwrap();
+    residency
+        .add_allocations(&[
+            ResidencyAllocation::Texture(&new_color),
+            ResidencyAllocation::Texture(&new_depth),
+        ])
+        .unwrap();
+    residency.commit().unwrap();
+    let queue = device.new_mtl4_command_queue().unwrap();
+    queue.add_residency_set(&residency).unwrap();
+    let allocator = device.new_mtl4_command_allocator().unwrap();
+    let mut commands = device
+        .new_mtl4_command_buffer()
+        .unwrap()
+        .begin(&allocator, None)
+        .unwrap();
+    commands.render_encoder(&pass, None).unwrap().end().unwrap();
+    queue
+        .submit(vec![commands.end().unwrap()], None)
+        .unwrap()
+        .wait()
+        .unwrap();
+}
 
 #[test]
 fn checked_value_constructors_are_stable() {
@@ -469,6 +640,35 @@ fn mtl4fx_frame_interpolator_inherited_properties_are_runtime_gated() {
     interpolator
         .set_depth_reversed(true)
         .expect("valid depth convention");
+    // macOS 27 adds camera matrices to the interpolator. Use non-symmetric
+    // columns so the actual Objective-C SIMD ABI is checked for transposition.
+    let world = metal_rust::Matrix4x4::new([
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [2.0, 3.0, 4.0, 1.0],
+    ])
+    .unwrap();
+    let projection = metal_rust::Matrix4x4::new([
+        [1.5, 0.0, 0.0, 0.0],
+        [0.0, 2.0, 0.0, 0.0],
+        [0.0, 0.0, 0.01, -1.0],
+        [0.0, 0.0, 0.05, 0.0],
+    ])
+    .unwrap();
+    match interpolator.set_world_to_view_matrix(world) {
+        Ok(()) => {
+            interpolator
+                .set_view_to_clip_matrix(projection)
+                .expect("projection matrix");
+            assert_eq!(interpolator.world_to_view_matrix().unwrap(), world);
+            assert_eq!(interpolator.view_to_clip_matrix().unwrap(), projection);
+        }
+        Err(error) if error.kind() == ErrorKind::Unsupported => {
+            skipped("camera matrices require macOS 27")
+        }
+        Err(error) => panic!("unexpected camera matrix error: {error}"),
+    }
     assert_eq!(
         interpolator.set_delta_time(f32::NAN).unwrap_err().kind(),
         ErrorKind::InvalidArgument
@@ -620,6 +820,38 @@ fn metal4_texture_readback_round_trip_when_available() {
         let encoder = command_buffer
             .compute_encoder()
             .expect("Metal 4 compute encoder is available");
+        // A row stride shorter than the RGBA8 row must not reach Metal.
+        let region = metal_rust::metal4::TextureRegionSelection {
+            slice: 0,
+            level: 0,
+            region: Region::new_2d(0, 0, 2, 2),
+        };
+        let short_layout = metal_rust::metal4::BufferImageLayout {
+            offset: 0,
+            bytes_per_row: 4,
+            bytes_per_image: 8,
+        };
+        assert!(
+            encoder
+                .copy_texture_to_buffer(&texture, region, &buffer, short_layout, None)
+                .is_err()
+        );
+        assert!(
+            encoder
+                .copy_buffer_to_texture(
+                    &buffer,
+                    short_layout,
+                    metal_rust::metal::Size::new(2, 2, 1),
+                    &texture,
+                    metal_rust::metal4::TextureOriginSelection {
+                        slice: 0,
+                        level: 0,
+                        origin: metal_rust::metal::Origin::new(0, 0, 0),
+                    },
+                    None,
+                )
+                .is_err()
+        );
         encoder
             .copy_texture_to_buffer(
                 &texture,
@@ -1118,11 +1350,16 @@ fn metal4_render_clear_and_readback() {
     pass.set_color_attachment(0, &texture, ClearColor::new(1.0, 0.0, 0.0, 1.0))
         .unwrap();
     commands.render_encoder(&pass, None).unwrap().end().unwrap();
-    queue
-        .submit(vec![commands.end().unwrap()], None)
-        .unwrap()
-        .wait()
-        .unwrap();
+    let pending = queue.submit(vec![commands.end().unwrap()], None).unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !pending.is_complete().unwrap() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "Metal 4 submission timed out"
+        );
+        std::thread::yield_now();
+    }
+    pending.wait().unwrap();
     let allocator = device.new_mtl4_command_allocator().unwrap();
     let mut commands = device
         .new_mtl4_command_buffer()
@@ -1439,6 +1676,204 @@ fn metal4_compute_argument_table_and_event_handoff() {
     for (i, word) in byte_chunks::<4>(&bytes).enumerate() {
         assert_eq!(u32::from_ne_bytes(*word), (i * i) as u32);
     }
+}
+
+#[test]
+fn metal4_compute_argument_table_snapshots_each_dispatch() {
+    use metal_rust::metal::{ResidencyAllocation, ResidencySetDescriptor};
+    use metal_rust::metal4::ArgumentTableDescriptor;
+    let device = Device::system_default().expect("default Metal device");
+    let producer = device
+        .new_mtl4_command_queue()
+        .expect("Metal 4 producer queue");
+    let compiler = device
+        .new_mtl4_compiler(&metal_rust::metal4::CompilerDescriptor::new().unwrap())
+        .unwrap();
+    let library_desc = metal_rust::metal4::LibraryDescriptor::new().unwrap();
+    library_desc.set_source("#include <metal_stdlib>\nusing namespace metal; kernel void square(device uint *out [[buffer(0)]], uint i [[thread_position_in_grid]]) { out[i] = i * i; }").unwrap();
+    let library = compiler
+        .new_library(&library_desc)
+        .expect("compile compute shader");
+    let function = metal_rust::metal4::LibraryFunctionDescriptor::new().unwrap();
+    function.set_library(Some(&library)).unwrap();
+    function.set_name("square").unwrap();
+    let pipeline_desc = metal_rust::metal4::ComputePipelineDescriptor::new().unwrap();
+    pipeline_desc
+        .set_compute_function_descriptor(Some(&function.as_function_descriptor()))
+        .unwrap();
+    let pipeline = compiler
+        .new_compute_pipeline(&pipeline_desc, None, None)
+        .unwrap();
+    let source = device.new_buffer(64, ResourceOptions::SHARED).unwrap();
+    let output = device.new_buffer(64, ResourceOptions::SHARED).unwrap();
+    let residency = device
+        .new_residency_set(&ResidencySetDescriptor::new().unwrap())
+        .unwrap();
+    residency
+        .add_allocations(&[
+            ResidencyAllocation::Buffer(&source),
+            ResidencyAllocation::Buffer(&output),
+        ])
+        .unwrap();
+    residency.commit().unwrap();
+    producer.add_residency_set(&residency).unwrap();
+    let mut table_desc = ArgumentTableDescriptor::new();
+    table_desc.set_max_buffer_bind_count(1).unwrap();
+    let table = device.new_mtl4_argument_table(&table_desc).unwrap();
+    table.set_buffer(&source, 0, 0).unwrap();
+    let alloc_a = device.new_mtl4_command_allocator().unwrap();
+    let mut a = device
+        .new_mtl4_command_buffer()
+        .unwrap()
+        .begin(&alloc_a, None)
+        .unwrap();
+    let encoder = a.compute_encoder().unwrap();
+    encoder.set_compute_pipeline_state(&pipeline).unwrap();
+    encoder.set_argument_table(Some(&table)).unwrap();
+    encoder
+        .dispatch_threads(Size::new(16, 1, 1), Size::new(16, 1, 1))
+        .unwrap();
+    // Metal snapshots the same bound table on each dispatch.
+    table.set_buffer(&output, 0, 0).unwrap();
+    encoder
+        .dispatch_threads(Size::new(16, 1, 1), Size::new(16, 1, 1))
+        .unwrap();
+    encoder.end().unwrap();
+    producer
+        .submit(vec![a.end().unwrap()], None)
+        .unwrap()
+        .wait()
+        .unwrap();
+    assert_eq!(source.read(0, 64).unwrap(), output.read(0, 64).unwrap());
+}
+
+#[test]
+fn metal4_reused_commit_options_do_not_complete_other_submissions() {
+    let device = Device::system_default().expect("default Metal device");
+    let blocked_queue = device.new_mtl4_command_queue().unwrap();
+    let independent_queue = device.new_mtl4_command_queue().unwrap();
+    let gate = device.new_event().unwrap();
+    let options = metal_rust::metal4::CommitOptions::new().unwrap();
+    let blocked_allocator = device.new_mtl4_command_allocator().unwrap();
+    let other_allocator = device.new_mtl4_command_allocator().unwrap();
+    let blocked = device
+        .new_mtl4_command_buffer()
+        .unwrap()
+        .begin(&blocked_allocator, None)
+        .unwrap()
+        .end()
+        .unwrap();
+    let other = device
+        .new_mtl4_command_buffer()
+        .unwrap()
+        .begin(&other_allocator, None)
+        .unwrap()
+        .end()
+        .unwrap();
+    blocked_queue.wait_for_event(&gate, 1).unwrap();
+    let pending = blocked_queue.submit(vec![blocked], Some(&options)).unwrap();
+    independent_queue
+        .submit(vec![other], Some(&options))
+        .unwrap()
+        .wait()
+        .unwrap();
+    let prematurely_completed = pending.is_complete().unwrap();
+    independent_queue.signal_event(&gate, 1).unwrap();
+    pending.wait().unwrap();
+    assert!(
+        !prematurely_completed,
+        "an unrelated submission completed the blocked submission"
+    );
+}
+
+#[test]
+fn metal4_argument_table_rejects_mutation_until_submission_completes() {
+    let device = Device::system_default().expect("default Metal device");
+    let queue = device.new_mtl4_command_queue().unwrap();
+    let signaler = device.new_mtl4_command_queue().unwrap();
+    let gate = device.new_event().unwrap();
+    let allocator = device.new_mtl4_command_allocator().unwrap();
+    let buffer = device.new_buffer(16, ResourceOptions::SHARED).unwrap();
+    let mut descriptor = metal_rust::metal4::ArgumentTableDescriptor::new();
+    descriptor.set_max_buffer_bind_count(1).unwrap();
+    let table = device.new_mtl4_argument_table(&descriptor).unwrap();
+    table.set_buffer(&buffer, 0, 0).unwrap();
+    let alias = table.clone();
+    let mut command = device
+        .new_mtl4_command_buffer()
+        .unwrap()
+        .begin(&allocator, None)
+        .unwrap();
+    let encoder = command.compute_encoder().unwrap();
+    encoder.set_argument_table(Some(&table)).unwrap();
+    encoder.end().unwrap();
+    queue.wait_for_event(&gate, 1).unwrap();
+    let pending = queue.submit(vec![command.end().unwrap()], None).unwrap();
+    let other_allocator = device.new_mtl4_command_allocator().unwrap();
+    let mut other = device
+        .new_mtl4_command_buffer()
+        .unwrap()
+        .begin(&other_allocator, None)
+        .unwrap();
+    let other_encoder = other.compute_encoder().unwrap();
+    other_encoder.set_argument_table(Some(&alias)).unwrap();
+    other_encoder.end().unwrap();
+    signaler
+        .submit(vec![other.end().unwrap()], None)
+        .unwrap()
+        .wait()
+        .unwrap();
+    let rejected = alias.set_buffer(&buffer, 0, 0).is_err();
+    signaler.signal_event(&gate, 1).unwrap();
+    pending.wait().unwrap();
+    assert!(rejected, "an in-flight table accepted a binding update");
+    alias.set_buffer(&buffer, 0, 0).unwrap();
+}
+
+#[test]
+fn metal4_completion_callbacks_work_before_and_after_completion() {
+    let device = Device::system_default().expect("default Metal device");
+    let queue = device.new_mtl4_command_queue().unwrap();
+    let signaler = device.new_mtl4_command_queue().unwrap();
+    let gate = device.new_event().unwrap();
+    let allocator = device.new_mtl4_command_allocator().unwrap();
+    let command = device
+        .new_mtl4_command_buffer()
+        .unwrap()
+        .begin(&allocator, None)
+        .unwrap()
+        .end()
+        .unwrap();
+    queue.wait_for_event(&gate, 1).unwrap();
+    let (early_sender, early_receiver) = std::sync::mpsc::channel();
+    let pending = queue
+        .submit_with_callback(vec![command], None, move |result| {
+            early_sender.send(result.is_ok()).unwrap()
+        })
+        .unwrap();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    pending
+        .on_complete(move |result| sender.send(result.is_ok()).unwrap())
+        .unwrap();
+    let fired_early = receiver.try_recv().is_ok();
+    signaler.signal_event(&gate, 1).unwrap();
+    assert!(
+        early_receiver
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap()
+    );
+    assert!(
+        receiver
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap()
+    );
+    assert!(!fired_early);
+    let (sender, receiver) = std::sync::mpsc::channel();
+    pending
+        .on_complete(move |result| sender.send(result.is_ok()).unwrap())
+        .unwrap();
+    assert!(receiver.try_recv().unwrap());
+    pending.wait().unwrap();
 }
 
 #[test]
@@ -3112,6 +3547,357 @@ fn metal4_compiler_render_triangle_readback() {
         };
         assert_eq!(*pixel, expected, "pixel at ({x}, {})", index / 4);
     }
+}
+
+#[test]
+fn metal4_gpu_generated_indirect_command_buffer_range_draws_selected_command() {
+    run_metal4_gpu_generated_indirect_command_buffer_range(false, false, false, false, false);
+}
+
+#[test]
+fn metal4_gpu_generated_indirect_range_with_inherited_pipeline_and_buffers() {
+    run_metal4_gpu_generated_indirect_command_buffer_range(true, false, false, false, false);
+}
+
+#[test]
+fn metal4_direct_icb_range_with_inherited_pipeline_and_buffers() {
+    run_metal4_gpu_generated_indirect_command_buffer_range(true, true, false, false, false);
+}
+
+#[test]
+#[ignore = "GPU shader validation reports an invalid constant-array load in this ICB path"]
+fn metal4_icb_constant_array_validation_reproducer() {
+    run_metal4_gpu_generated_indirect_command_buffer_range(true, true, true, false, false);
+}
+
+#[test]
+fn metal4_direct_draw_with_constant_array_matches_icb_fixture() {
+    run_metal4_gpu_generated_indirect_command_buffer_range(true, true, true, true, false);
+}
+
+#[test]
+#[ignore = "GPU shader validation reports an invalid constant-array load in this ICB-capable pipeline"]
+fn metal4_direct_draw_constant_array_with_icb_capable_pipeline_reproducer() {
+    run_metal4_gpu_generated_indirect_command_buffer_range(true, true, true, true, true);
+}
+
+fn run_metal4_gpu_generated_indirect_command_buffer_range(
+    inherited: bool,
+    direct_range: bool,
+    constant_array: bool,
+    direct_draw: bool,
+    force_icb_support: bool,
+) {
+    use metal_rust::metal::{
+        IndexType, IndirectCommandBufferDescriptor, IndirectCommandType, ResidencyAllocation,
+        ResidencySetDescriptor, Stages,
+    };
+    use metal_rust::metal4::{
+        ArgumentTableDescriptor, BufferImageLayout, CompilerDescriptor, ComputePipelineDescriptor,
+        IndirectCommandBufferSupportState, LibraryDescriptor, LibraryFunctionDescriptor,
+        RenderPassDescriptor, RenderPipelineBuildDescriptor, RenderPipelineDescriptor,
+        TextureRegionSelection,
+    };
+
+    let device = Device::system_default().expect("default Metal device");
+    let compiler = device
+        .new_mtl4_compiler(&CompilerDescriptor::new().unwrap())
+        .expect("Metal 4 compiler");
+    let library_desc = LibraryDescriptor::new().unwrap();
+    let source = "#include <metal_stdlib>\n\
+             using namespace metal;\n\
+             struct VertexOut { float4 position [[position]]; uint viewport [[viewport_array_index]]; float4 color; };\n\
+             float2 triangle_position(uint i) { return i == 0 ? float2(-1,-1) : (i == 1 ? float2(3,-1) : float2(-1,3)); }\n\
+             vertex VertexOut vertex_green(uint i [[vertex_id]]) { VertexOut o; o.position = float4(triangle_position(i),0,1); o.viewport = 0; o.color = float4(0,1,0,1); return o; }\n\
+             vertex VertexOut vertex_red(uint i [[vertex_id]]) { VertexOut o; o.position = float4(triangle_position(i),0,1); o.viewport = 1; o.color = float4(1,0,0,1); return o; }\n\
+             vertex VertexOut vertex_inherited(uint i [[vertex_id]], uint instance [[instance_id]]) { VertexOut o; o.position = float4(triangle_position(i),0,1); o.viewport = instance; o.color = instance == 0 ? float4(0,1,0,1) : float4(1,0,0,1); return o; }\n\
+             fragment float4 fragment_main(VertexOut in [[stage_in]]) { return in.color; }\n\
+             kernel void cull_and_write_execution_range(device const uint *visible [[buffer(0)]], device uint *range [[buffer(1)]]) { uint first = visible[0]; uint second = visible[1]; range[0] = first != 0 ? 0 : 1; range[1] = first + second; }";
+    let source = if constant_array {
+        source.replace("float2 triangle_position(uint i) { return i == 0 ? float2(-1,-1) : (i == 1 ? float2(3,-1) : float2(-1,3)); }", "constant float2 positions[] = { float2(-1,-1), float2(3,-1), float2(-1,3) }; float2 triangle_position(uint i) { return positions[i]; }")
+    } else {
+        source.to_owned()
+    };
+    library_desc.set_source(&source).unwrap();
+    let library = compiler
+        .new_library(&library_desc)
+        .expect("Metal 4 library compilation");
+    let fragment = LibraryFunctionDescriptor::new().unwrap();
+    fragment.set_library(Some(&library)).unwrap();
+    fragment.set_name("fragment_main").unwrap();
+    let make_pipeline = |vertex_name: &str| {
+        let vertex = LibraryFunctionDescriptor::new().unwrap();
+        vertex.set_library(Some(&library)).unwrap();
+        vertex.set_name(vertex_name).unwrap();
+        let desc = RenderPipelineDescriptor::new().unwrap();
+        desc.as_pipeline_descriptor()
+            .set_label(vertex_name)
+            .unwrap();
+        desc.set_vertex_function_descriptor(Some(&vertex.as_function_descriptor()))
+            .unwrap();
+        desc.set_fragment_function_descriptor(Some(&fragment.as_function_descriptor()))
+            .unwrap();
+        if !direct_draw || force_icb_support {
+            desc.set_support_indirect_command_buffers(
+                IndirectCommandBufferSupportState::IndirectCommandBufferSupportStateEnabled,
+            )
+            .unwrap();
+        }
+        desc.color_attachments()
+            .unwrap()
+            .unwrap()
+            .attachment(0)
+            .unwrap()
+            .unwrap()
+            .set_pixel_format(PixelFormat::RGBA8_UNORM)
+            .unwrap();
+        compiler
+            .new_render_pipeline(RenderPipelineBuildDescriptor::Render(&desc), None, None)
+            .expect("Metal 4 indirect render pipeline")
+    };
+    let green_pipeline = make_pipeline("vertex_green");
+    let red_pipeline = make_pipeline("vertex_red");
+    let inherited_pipeline = make_pipeline("vertex_inherited");
+    let range_function = LibraryFunctionDescriptor::new().unwrap();
+    range_function.set_library(Some(&library)).unwrap();
+    range_function
+        .set_name("cull_and_write_execution_range")
+        .unwrap();
+    let compute_desc = ComputePipelineDescriptor::new().unwrap();
+    compute_desc
+        .as_pipeline_descriptor()
+        .set_label("icb-range-compute")
+        .unwrap();
+    compute_desc
+        .set_compute_function_descriptor(Some(&range_function.as_function_descriptor()))
+        .unwrap();
+    let compute_pipeline = compiler
+        .new_compute_pipeline(&compute_desc, None, None)
+        .expect("execution-range compute pipeline");
+
+    let target = device
+        .new_texture(
+            &TextureDescriptor::new_2d(
+                PixelFormat::RGBA8_UNORM,
+                4,
+                4,
+                ResourceOptions::SHARED,
+                TextureUsage::RENDER_TARGET,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    let readback = device.new_buffer(64, ResourceOptions::SHARED).unwrap();
+    let range = device.new_buffer(8, ResourceOptions::SHARED).unwrap();
+    let visibility = device.new_buffer(8, ResourceOptions::SHARED).unwrap();
+    let indices = device.new_buffer(6, ResourceOptions::SHARED).unwrap();
+    indices.write(0, &[0, 0, 1, 0, 2, 0]).unwrap();
+
+    let icb_desc = IndirectCommandBufferDescriptor::new().unwrap();
+    icb_desc.set_inherit_pipeline_state(inherited).unwrap();
+    icb_desc.set_inherit_buffers(inherited).unwrap();
+    icb_desc
+        .set_command_types(IndirectCommandType::IndirectCommandTypeDrawIndexed)
+        .unwrap();
+    let icb = device
+        .new_indirect_command_buffer(&icb_desc, 2, ResourceOptions::default())
+        .expect("indexed indirect command buffer");
+    icb.with_indirect_render_command(0, |command| {
+        if !inherited {
+            command.set_render_pipeline_state(&green_pipeline);
+        }
+        command.draw_indexed_primitives(
+            metal_rust::PrimitiveType::Triangle,
+            3,
+            IndexType::IndexTypeUInt16,
+            &indices,
+            0,
+            1,
+            0,
+            0,
+        )
+    })
+    .unwrap();
+    icb.with_indirect_render_command(1, |command| {
+        if !inherited {
+            command.set_render_pipeline_state(&red_pipeline);
+        }
+        command.draw_indexed_primitives(
+            metal_rust::PrimitiveType::Triangle,
+            3,
+            IndexType::IndexTypeUInt16,
+            &indices,
+            0,
+            1,
+            0,
+            if inherited { 1 } else { 0 },
+        )
+    })
+    .unwrap();
+
+    let residency = device
+        .new_residency_set(&ResidencySetDescriptor::new().unwrap())
+        .unwrap();
+    residency
+        .add_allocations(&[
+            ResidencyAllocation::Texture(&target),
+            ResidencyAllocation::Buffer(&readback),
+            ResidencyAllocation::Buffer(&range),
+            ResidencyAllocation::Buffer(&visibility),
+            ResidencyAllocation::Buffer(&indices),
+            ResidencyAllocation::IndirectCommandBuffer(&icb),
+        ])
+        .unwrap();
+    residency.commit().unwrap();
+    let queue = device.new_mtl4_command_queue().unwrap();
+    queue.add_residency_set(&residency).unwrap();
+
+    let mut table_desc = ArgumentTableDescriptor::new();
+    table_desc.set_max_buffer_bind_count(2).unwrap();
+    let table = device.new_mtl4_argument_table(&table_desc).unwrap();
+    table.set_buffer(&visibility, 0, 0).unwrap();
+    table.set_buffer(&range, 0, 1).unwrap();
+    let render_pass = RenderPassDescriptor::new().unwrap();
+    render_pass
+        .set_color_attachment(0, &target, ClearColor::new(0.0, 0.0, 0.0, 1.0))
+        .unwrap();
+
+    let undersized_range = device.new_buffer(7, ResourceOptions::SHARED).unwrap();
+    for (flags, left, right) in [
+        ([0, 0, 0, 0, 1, 0, 0, 0], [0, 0, 0, 255], [255, 0, 0, 255]),
+        ([1, 0, 0, 0, 0, 0, 0, 0], [0, 255, 0, 255], [0, 0, 0, 255]),
+        ([0; 8], [0, 0, 0, 255], [0, 0, 0, 255]),
+        ([1, 0, 0, 0, 1, 0, 0, 0], [0, 255, 0, 255], [255, 0, 0, 255]),
+    ] {
+        eprintln!("ICB_VALIDATION_CASE flags={flags:?}");
+        visibility.write(0, &flags).unwrap();
+        let fence = device.new_fence().unwrap();
+        let allocator = device.new_mtl4_command_allocator().unwrap();
+        let mut command_buffer = device
+            .new_mtl4_command_buffer()
+            .unwrap()
+            .begin(&allocator, None)
+            .unwrap();
+        command_buffer
+            .set_label(Some("ICB validation command buffer"))
+            .unwrap();
+        let compute = command_buffer.compute_encoder().unwrap();
+        compute.set_label(Some("ICB range generation")).unwrap();
+        compute
+            .set_compute_pipeline_state(&compute_pipeline)
+            .unwrap();
+        compute.set_argument_table(Some(&table)).unwrap();
+        compute
+            .dispatch_threads(Size::new(1, 1, 1), Size::new(1, 1, 1))
+            .unwrap();
+        compute.update_fence(&fence, Stages::StageDispatch).unwrap();
+        compute.end().unwrap();
+
+        let render = command_buffer.render_encoder(&render_pass, None).unwrap();
+        render.set_label(Some("ICB indirect render")).unwrap();
+        if inherited {
+            render
+                .set_render_pipeline_state(&inherited_pipeline)
+                .unwrap();
+        }
+        render.wait_for_fence(&fence, Stages::StageVertex).unwrap();
+        render
+            .set_viewports(&[
+                metal_rust::Viewport::new(0.0, 0.0, 2.0, 4.0, 0.0, 1.0),
+                metal_rust::Viewport::new(2.0, 0.0, 2.0, 4.0, 0.0, 1.0),
+            ])
+            .unwrap();
+        render
+            .set_scissor_rects(&[
+                metal_rust::metal::ScissorRect {
+                    x: 0,
+                    y: 0,
+                    width: 2,
+                    height: 4,
+                },
+                metal_rust::metal::ScissorRect {
+                    x: 2,
+                    y: 0,
+                    width: 2,
+                    height: 4,
+                },
+            ])
+            .unwrap();
+        assert!(
+            render
+                .execute_commands_indirect(&icb, &undersized_range, 0)
+                .is_err()
+        );
+        if direct_draw {
+            for (instance, visible) in [flags[0], flags[4]].into_iter().enumerate() {
+                if visible != 0 {
+                    render
+                        .draw_indexed_primitives_base(
+                            metal_rust::PrimitiveType::Triangle,
+                            &indices,
+                            metal_rust::metal4::IndexedDraw {
+                                index_count: 3,
+                                index_type: IndexType::IndexTypeUInt16,
+                                index_range: 0..6,
+                                instance_count: 1,
+                                base_vertex: 0,
+                                base_instance: instance,
+                            },
+                        )
+                        .unwrap();
+                }
+            }
+        } else if direct_range {
+            let first = if flags[0] != 0 { 0 } else { 1 };
+            let count = usize::from(flags[0]) + usize::from(flags[4]);
+            render.execute_commands(&icb, first..first + count).unwrap();
+        } else {
+            render.execute_commands_indirect(&icb, &range, 0).unwrap();
+        }
+        render.update_fence(&fence, Stages::StageFragment).unwrap();
+        render.end().unwrap();
+
+        let copy = command_buffer.compute_encoder().unwrap();
+        copy.set_label(Some("ICB readback copy")).unwrap();
+        copy.wait_for_fence(&fence, Stages::StageBlit).unwrap();
+        copy.copy_texture_to_buffer(
+            &target,
+            TextureRegionSelection {
+                slice: 0,
+                level: 0,
+                region: Region::new_2d(0, 0, 4, 4),
+            },
+            &readback,
+            BufferImageLayout {
+                offset: 0,
+                bytes_per_row: 16,
+                bytes_per_image: 64,
+            },
+            None,
+        )
+        .unwrap();
+        copy.end().unwrap();
+        queue
+            .submit(vec![command_buffer.end().unwrap()], None)
+            .unwrap()
+            .wait()
+            .unwrap();
+
+        let pixels = readback.read(0, 64).unwrap();
+        assert_eq!(
+            &pixels[16..20],
+            left,
+            "left viewport for visibility flags {flags:?}"
+        );
+        assert_eq!(
+            &pixels[28..32],
+            right,
+            "right viewport for visibility flags {flags:?}"
+        );
+    }
+    eprintln!(
+        "HARDWARE_PASS: Metal 4 visibility patterns rendered matching indexed draws (inherited={inherited}, direct_range={direct_range}, constant_array={constant_array}, direct_draw={direct_draw}, force_icb_support={force_icb_support}); rejected a 7-byte range buffer"
+    );
 }
 
 #[test]

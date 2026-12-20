@@ -90,21 +90,77 @@ GENERATED_PUBLIC_MODULE = re.compile(r"^generated(?:_[A-Za-z0-9_]+)?$")
 # automatically derived traits; that is handled by --send-sync-policy.
 SEND_SYNC_IMPL_ALLOWLIST: dict[tuple[str, str], tuple[str, str]] = {}
 
-# The only public FFI escape hatches allowed to return objc2 protocol objects.
+# The only public FFI escape hatches allowed to cross the Objective-C boundary.
 # Keep each entry tied to an exact source path, Rust signature, and `# Safety`
 # contract. The safe facade must never re-export these methods.
 AUDITED_FFI_UNSAFE_METHODS: dict[tuple[str, str], tuple[str, str]] = {
+    ("Device", "from_mtl_device"): (
+        "Metal/MTLDevice.rs",
+        "pubunsafefnfrom_mtl_device(device:&ProtocolObject<dynMTLDevice>)->Self{",
+    ),
     ("Device", "as_mtl_device"): (
         "Metal/MTLDevice.rs",
         "pubunsafefnas_mtl_device(&self)->&ProtocolObject<dynMTLDevice>{",
+    ),
+    ("Buffer", "from_mtl_buffer"): (
+        "Metal/MTLBuffer.rs",
+        "pubunsafefnfrom_mtl_buffer(buffer:&ProtocolObject<dynMTLBuffer>)->Result<Self,Error>{",
     ),
     ("Texture", "as_mtl_texture"): (
         "Metal/MTLTexture.rs",
         "pubunsafefnas_mtl_texture(&self)->&ProtocolObject<dynMTLTexture>{",
     ),
+    ("Texture", "from_mtl_texture"): (
+        "Metal/MTLTexture.rs",
+        "pubunsafefnfrom_mtl_texture(texture:&ProtocolObject<dynMTLTexture>)->Self{",
+    ),
+    ("RenderPipelineState", "from_mtl_render_pipeline_state"): (
+        "Metal/MTLShader.rs",
+        "pubunsafefnfrom_mtl_render_pipeline_state(state:&ProtocolObject<dynMTLRenderPipelineState>,)->Self{",
+    ),
+    ("DepthStencilState", "from_mtl_depth_stencil_state"): (
+        "Metal/MTLLibraryAdvanced.rs",
+        "pubunsafefnfrom_mtl_depth_stencil_state(state:&ProtocolObject<dynMTLDepthStencilState>,)->Self{",
+    ),
+    ("SamplerState", "from_mtl_sampler_state"): (
+        "Metal/MTLLibraryAdvanced.rs",
+        "pubunsafefnfrom_mtl_sampler_state(state:&ProtocolObject<dynMTLSamplerState>)->Self{",
+    ),
+    ("ComputePipelineState", "from_mtl_compute_pipeline_state"): (
+        "Metal/MTLShader.rs",
+        "pubunsafefnfrom_mtl_compute_pipeline_state(state:&ProtocolObject<dynMTLComputePipelineState>,)->Self{",
+    ),
+    ("Metal4CommandQueue", "from_mtl4_command_queue"): (
+        "Metal/MTL4Command.rs",
+        "pubunsafefnfrom_mtl4_command_queue(queue:&ProtocolObject<dynMTL4CommandQueue>)->Self{",
+    ),
+    ("Metal4CommandQueue", "as_mtl4_command_queue"): (
+        "Metal/MTL4Command.rs",
+        "pubunsafefnas_mtl4_command_queue(&self)->&ProtocolObject<dynMTL4CommandQueue>{",
+    ),
+    ("LayerResidencySet", "from_mtl_layer_residency_set"): (
+        "QuartzCore/CAMetalLayer.rs",
+        "pubunsafefnfrom_mtl_layer_residency_set(set:&ProtocolObject<dynMTLResidencySet>)->Self{",
+    ),
+    ("LayerResidencySet", "from_cametal_layer"): (
+        "QuartzCore/CAMetalLayer.rs",
+        "pubunsafefnfrom_cametal_layer(layer:&CAMetalLayer)->Result<Self,Error>{",
+    ),
+    ("Drawable", "from_cametal_drawable"): (
+        "QuartzCore/CAMetalLayer.rs",
+        "pubunsafefnfrom_cametal_drawable(drawable:&ProtocolObject<dynCAMetalDrawable>)->Self{",
+    ),
     ("Drawable", "as_cametal_drawable"): (
         "QuartzCore/CAMetalLayer.rs",
         "pubunsafefnas_cametal_drawable(&self)->&ProtocolObject<dynCAMetalDrawable>{",
+    ),
+    ("SharedEvent", "from_retained_mtl_shared_event"): (
+        "Metal/MTLEventDrawableSafe.rs",
+        "pubunsafefnfrom_retained_mtl_shared_event(inner:Retained<ProtocolObject<dynMTLSharedEvent>>,)->Self{",
+    ),
+    ("SharedEvent", "as_mtl_shared_event"): (
+        "Metal/MTLEventDrawableSafe.rs",
+        "pubunsafefnas_mtl_shared_event(&self)->&ProtocolObject<dynMTLSharedEvent>{",
     ),
 }
 

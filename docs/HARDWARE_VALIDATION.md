@@ -1,5 +1,26 @@
 # Hardware validation
 
+## Metal 4 GPU-selected indirect render range — 2026-12-19
+
+The `metal4_gpu_generated_indirect_command_buffer_range_draws_selected_command`
+scenario builds two indexed render commands in an `MTLIndirectCommandBuffer`.
+A Metal 4 compute dispatch reads four visibility patterns (`[0,1]`, `[1,0]`,
+`[0,0]`, `[1,1]`), writes the matching
+`MTLIndirectCommandBufferExecutionRange`, and a Metal 4 render encoder executes
+that range from the same command buffer after a fence. Readback confirms the
+rendered green/red viewports match each visibility pattern, including the empty
+range. The test also confirms the safe encoder rejects a 7-byte range buffer
+and accepts the API's 8-byte two-`u32` structure. The ICB is explicitly included
+in the queue's residency set.
+
+This verifies the Metal-Rust API primitive needed for GPU-selected indirect
+draw ranges on Apple M6 with Metal API Validation enabled. It does not yet mean
+Sunrise's terrain culling pass is using this path; the wgpu/renderer integration
+is the next stage. The full `safe_api` suite also passes (36/36) with
+`MTL_DEBUG_LAYER=1 cargo test --test safe_api`; this run caught a missing
+render-to-compute fence in the first version of the test, which was added before
+recording the passing result.
+
 The API mapping ledger records source mappings, not proof of hardware behaviour.
 `scripts/hardware-report.py` runs each `safe_api` scenario in a separate process,
 records its output and any `HARDWARE_SKIP` reason, and associates only explicitly

@@ -553,6 +553,33 @@ impl RenderPipelineState {
         }
     }
 
+    /// Imports a borrowed native render pipeline and retains the same Objective-C object.
+    ///
+    /// This is for an audited renderer backend that creates its pipelines through
+    /// another Metal API layer and records work with Metal-Rust. The wrapper
+    /// preserves pipeline identity; it does not validate compatibility with a
+    /// render pass or synchronize GPU use.
+    ///
+    /// # Safety
+    ///
+    /// `state` must be a live `MTLRenderPipelineState` for this call. It must be
+    /// created by the same native `MTLDevice` used by the command queue, and the
+    /// caller must keep every referenced function/library alive as required by
+    /// Metal while preserving the pipeline's thread and GPU-use contracts.
+    #[doc(hidden)]
+    #[must_use]
+    pub unsafe fn from_mtl_render_pipeline_state(
+        state: &ProtocolObject<dyn MTLRenderPipelineState>,
+    ) -> Self {
+        // SAFETY: the caller guarantees a live typed pipeline object; retaining
+        // gives this wrapper independent ownership of that exact object.
+        let inner = unsafe {
+            Retained::retain(std::ptr::from_ref(state).cast_mut())
+                .expect("a valid MTLRenderPipelineState reference is non-null")
+        };
+        Self::new(inner)
+    }
+
     /// Returns the maximum number of threads per threadgroup.
     #[must_use]
     pub fn max_total_threads_per_threadgroup(&self) -> usize {
@@ -904,6 +931,26 @@ impl ComputePipelineState {
             inner,
             _thread_bound: ThreadBound::new(),
         }
+    }
+
+    /// Retains a native compute pipeline for an audited renderer interop boundary.
+    ///
+    /// # Safety
+    ///
+    /// `state` must be live and belong to the native device used for subsequent
+    /// encoding. The caller must preserve resource bindings and synchronize GPU use.
+    #[doc(hidden)]
+    #[must_use]
+    pub unsafe fn from_mtl_compute_pipeline_state(
+        state: &ProtocolObject<dyn MTLComputePipelineState>,
+    ) -> Self {
+        // SAFETY: the caller supplies a live typed Objective-C object; retaining
+        // gives this wrapper independent ownership of that same pipeline.
+        let inner = unsafe {
+            Retained::retain(std::ptr::from_ref(state).cast_mut())
+                .expect("a valid MTLComputePipelineState reference is non-null")
+        };
+        Self::new(inner)
     }
 
     /// Returns the execution width of the compute pipeline.

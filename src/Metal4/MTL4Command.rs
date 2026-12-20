@@ -89,6 +89,36 @@ pub struct CommandQueue {
 }
 
 impl CommandQueue {
+    /// Wraps a queue imported through the audited FFI boundary.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn from_ffi_command_queue(inner: metal_rust_ffi::Metal4CommandQueue) -> Self {
+        Self { inner }
+    }
+
+    /// Borrows the audited FFI queue wrapper for backend interoperation.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn as_ffi_command_queue(&self) -> &metal_rust_ffi::Metal4CommandQueue {
+        &self.inner
+    }
+
+    /// Registers a completion callback before committing the batch.
+    pub fn submit_with_callback(
+        &self,
+        buffers: Vec<EndedCommandBuffer>,
+        options: Option<&super::CommitOptions>,
+        callback: impl FnOnce(Result<(), crate::Error>) + Send + 'static,
+    ) -> Result<SubmittedCommandBuffers, crate::Error> {
+        let buffers = buffers.into_iter().map(|buffer| buffer.inner).collect();
+        self.inner
+            .submit_with_callback(buffers, options.map(|value| &value.inner), move |result| {
+                callback(result.map_err(crate::Error::from_ffi))
+            })
+            .map(|inner| SubmittedCommandBuffers { inner })
+            .map_err(crate::Error::from_ffi)
+    }
+
     pub(crate) const fn from_ffi(inner: metal_rust_ffi::Metal4CommandQueue) -> Self {
         Self { inner }
     }
@@ -203,6 +233,30 @@ pub struct RecordingCommandBuffer {
 }
 
 impl RecordingCommandBuffer {
+    /// Keeps a buffer alive through GPU completion, even if the submitted token
+    /// is dropped. The caller must still ensure residency and synchronization.
+    pub fn retain_buffer(&mut self, buffer: &crate::metal::Buffer) {
+        self.inner.retain_buffer(&buffer.inner);
+    }
+
+    /// Keeps a texture alive through GPU completion, even if the submitted token
+    /// is dropped. The caller must still ensure residency and synchronization.
+    pub fn retain_texture(&mut self, texture: &crate::metal::Texture) {
+        self.inner.retain_texture(&texture.inner);
+    }
+
+    /// Keeps a layer drawable alive until this submission completes. Drawable
+    /// synchronization and presentation remain the caller's responsibility.
+    pub fn retain_drawable(&mut self, drawable: &crate::quartz_core::Drawable) {
+        self.inner.retain_drawable(&drawable.inner);
+    }
+
+    /// Keeps a read-only layer residency set alive until GPU completion.
+    /// The caller must still register it with the command queue.
+    pub fn retain_layer_residency_set(&mut self, set: &crate::quartz_core::LayerResidencySet) {
+        self.inner.retain_layer_residency_set(&set.inner);
+    }
+
     /// Borrows the internal recording state for crate-private safe adapters.
     pub(crate) fn as_ffi_mut(&mut self) -> &mut metal_rust_ffi::RecordingCommandBuffer {
         &mut self.inner
@@ -346,10 +400,26 @@ pub struct CompletedCommandBuffers {
 }
 
 impl SubmittedCommandBuffers {
+    /// Registers a one-shot completion callback without blocking the caller.
+    /// If the work is already complete, the callback runs before this returns.
+    pub fn on_complete(
+        &self,
+        callback: impl FnOnce(Result<(), crate::Error>) + Send + 'static,
+    ) -> Result<(), crate::Error> {
+        self.inner
+            .on_complete(move |result| callback(result.map_err(crate::Error::from_ffi)))
+            .map_err(crate::Error::from_ffi)
+    }
+
     /// Returns the submitted batch size.
     #[must_use]
     pub fn count(&self) -> usize {
         self.inner.count()
+    }
+
+    /// Whether Metal has reported completion. Use `wait` to retrieve the result.
+    pub fn is_complete(&self) -> Result<bool, crate::Error> {
+        self.inner.is_complete().map_err(crate::Error::from_ffi)
     }
 
     /// Waits for Metal completion without requiring an async runtime.
@@ -1444,6 +1514,26 @@ impl CommandQueue {
     pub fn add_residency_set(&self, set: &crate::metal::ResidencySet) -> Result<(), crate::Error> {
         self.inner
             .add_residency_set(&set.inner)
+            .map_err(crate::Error::from_ffi)
+    }
+
+    /// Adds the read-only residency set owned by a CAMetalLayer.
+    pub fn add_layer_residency_set(
+        &self,
+        set: &crate::quartz_core::LayerResidencySet,
+    ) -> Result<(), crate::Error> {
+        self.inner
+            .add_layer_residency_set(&set.inner)
+            .map_err(crate::Error::from_ffi)
+    }
+
+    /// Removes a CAMetalLayer's read-only residency set from the queue.
+    pub fn remove_layer_residency_set(
+        &self,
+        set: &crate::quartz_core::LayerResidencySet,
+    ) -> Result<(), crate::Error> {
+        self.inner
+            .remove_layer_residency_set(&set.inner)
             .map_err(crate::Error::from_ffi)
     }
 

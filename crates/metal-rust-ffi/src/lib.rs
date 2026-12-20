@@ -150,4 +150,4 @@ pub use metal_fx::{
     Matrix4x4, MatrixValidationError, SpatialScaler, SpatialScalerColorProcessingMode,
     SpatialScalerDescriptor, TemporalScaler, TemporalScalerDescriptor,
 };
-pub use quartz_core::{ColorSpace, Drawable, Layer};
+pub use quartz_core::{ColorSpace, Drawable, Layer, LayerResidencySet};

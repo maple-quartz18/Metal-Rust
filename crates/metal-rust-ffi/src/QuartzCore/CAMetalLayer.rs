@@ -9,8 +9,58 @@ use objc2::{msg_send, sel};
 use objc2_core_foundation::CGSize;
 use objc2_core_graphics::CGColorSpace;
 use objc2_foundation::{NSObjectProtocol, NSThread};
+use objc2_metal::MTLResidencySet;
 use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer};
 use raw_window_handle::{AppKitWindowHandle, RawWindowHandle, WindowHandle};
+
+/// A read-only residency set owned and updated by a CAMetalLayer.
+///
+/// Unlike a device-created residency set, its allocation list must never be mutated.
+pub struct LayerResidencySet {
+    pub(crate) inner: Retained<AnyObject>,
+    _thread_bound: ThreadBound,
+}
+
+impl LayerResidencySet {
+    /// Retains an already acquired read-only layer residency set.
+    ///
+    /// # Safety
+    /// The set must be live, originate from a CAMetalLayer on the same device,
+    /// and the layer's device must not change until its GPU use completes. The
+    /// caller must never modify this layer-owned set.
+    #[doc(hidden)]
+    #[must_use]
+    pub unsafe fn from_mtl_layer_residency_set(set: &ProtocolObject<dyn MTLResidencySet>) -> Self {
+        // SAFETY: the caller guarantees a live layer-owned residency set.
+        let inner =
+            unsafe { Retained::retain(std::ptr::from_ref(set).cast::<AnyObject>().cast_mut()) }
+                .expect("live layer residency set");
+        Self {
+            inner,
+            _thread_bound: ThreadBound::new(),
+        }
+    }
+
+    /// Retains the current read-only residency set of a native layer.
+    ///
+    /// # Safety
+    /// `layer` must be live, used on its owning thread, and retain its Metal device
+    /// unchanged until every queue using the returned set has stopped using it.
+    pub unsafe fn from_cametal_layer(layer: &CAMetalLayer) -> Result<Self, Error> {
+        if !layer.respondsToSelector(sel!(residencySet)) {
+            return Err(Error::unsupported(
+                "CAMetalLayer.residencySet is unavailable",
+            ));
+        }
+        // SAFETY: selector is checked; the SDK declares a nullable Objective-C object property.
+        let inner: Option<Retained<AnyObject>> = unsafe { msg_send![layer, residencySet] };
+        let inner = inner.ok_or_else(|| Error::unsupported("CAMetalLayer has no residency set"))?;
+        Ok(Self {
+            inner,
+            _thread_bound: ThreadBound::new(),
+        })
+    }
+}
 
 /// An owned `CAMetalLayer`.
 pub struct Layer {
@@ -202,21 +252,10 @@ impl Layer {
         self.inner.setWantsExtendedDynamicRangeContent(value);
     }
 
-    /// Returns the layer's residency set when the runtime exposes it.
-    pub fn residency_set(
-        &self,
-    ) -> Result<crate::metal::generated_object_types::metal::ResidencySet, Error> {
-        if !self.inner.respondsToSelector(sel!(residencySet)) {
-            return Err(Error::unsupported(
-                "CAMetalLayer::residencySet is unavailable",
-            ));
-        }
-        // SAFETY: selector availability was checked; the SDK declares an
-        // Objective-C object result, which is retained by the owned wrapper.
-        let value: Option<Retained<AnyObject>> = unsafe { msg_send![&*self.inner, residencySet] };
-        value
-            .map(crate::metal::generated_object_types::metal::ResidencySet::from_inner)
-            .ok_or_else(|| Error::unsupported("CAMetalLayer returned no residency set"))
+    /// Returns the layer's read-only, automatically updated residency set.
+    pub fn residency_set(&self) -> Result<LayerResidencySet, Error> {
+        // SAFETY: this wrapper retains the layer and enforces its thread-bound contract.
+        unsafe { LayerResidencySet::from_cametal_layer(&self.inner) }
     }
 
     /// Returns the next drawable, if the layer can currently provide one.
@@ -235,6 +274,21 @@ pub struct Drawable {
 }
 
 impl Drawable {
+    /// Retains a native layer drawable for coordinated backend presentation.
+    ///
+    /// # Safety
+    /// The drawable must be live and have exactly one presentation owner. The
+    /// caller must ensure native access is permitted on the current thread,
+    /// preserve Core Animation transaction requirements, coordinate GPU work,
+    /// and never present or signal it more than once. The returned wrapper must
+    /// remain on the thread where it was constructed.
+    pub unsafe fn from_cametal_drawable(drawable: &ProtocolObject<dyn CAMetalDrawable>) -> Self {
+        // SAFETY: the caller provides a live Objective-C drawable.
+        let inner = unsafe { Retained::retain(std::ptr::from_ref(drawable).cast_mut()) }
+            .expect("live drawable");
+        Self::new(inner)
+    }
+
     pub(crate) const fn new(inner: Retained<ProtocolObject<dyn CAMetalDrawable>>) -> Self {
         Self {
             inner,

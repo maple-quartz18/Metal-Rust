@@ -3,8 +3,9 @@
 use crate::foundation::Error;
 use crate::metal::generated_object_types::metal::{
     AccelerationStructure, AccelerationStructureDescriptor, Allocation, Heap,
-    RasterizationRateLayerArray, RasterizationRateLayerDescriptor, RasterizationRateMap,
-    RasterizationRateMapDescriptor, RasterizationRateSampleArray, ResidencySet,
+    IndirectCommandBuffer, RasterizationRateLayerArray, RasterizationRateLayerDescriptor,
+    RasterizationRateMap, RasterizationRateMapDescriptor, RasterizationRateSampleArray,
+    ResidencySet,
 };
 use crate::metal::generated_struct_types::{SamplePosition, SizeAndAlign};
 use crate::metal::generated_value_types::PurgeableState;
@@ -865,6 +866,8 @@ pub enum ResidencyAllocation<'a> {
     Heap(&'a Heap),
     /// A Metal acceleration-structure allocation.
     AccelerationStructure(&'a AccelerationStructure),
+    /// A Metal indirect command buffer allocation.
+    IndirectCommandBuffer(&'a IndirectCommandBuffer),
     /// Another safe generated allocation wrapper.
     Other(&'a Allocation),
 }
@@ -876,6 +879,7 @@ impl<'a> ResidencyAllocation<'a> {
             Self::Texture(value) => value.as_any_object(),
             Self::Heap(value) => value.as_inner(),
             Self::AccelerationStructure(value) => value.as_inner(),
+            Self::IndirectCommandBuffer(value) => value.as_inner(),
             Self::Other(value) => value.as_inner(),
         }
     }

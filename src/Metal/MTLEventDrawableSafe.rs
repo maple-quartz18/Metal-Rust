@@ -100,6 +100,28 @@ impl SharedEventListener {
 }
 
 impl SharedEvent {
+    /// Wraps an event imported by the audited FFI boundary.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn from_ffi_shared_event(
+        inner: metal_rust_ffi::__private::objects::metal::SharedEvent,
+    ) -> Self {
+        Self::from_ffi(inner)
+    }
+
+    /// Returns a retained event for Metal queue synchronization.
+    #[must_use]
+    pub fn as_event(&self) -> super::Event {
+        super::Event::from_ffi(self.inner.as_event())
+    }
+
+    /// Transfers this owner to the audited FFI boundary for native interop.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn into_ffi(self) -> metal_rust_ffi::__private::objects::metal::SharedEvent {
+        self.inner
+    }
+
     /// Creates an owned handle suitable for sharing this event.
     pub fn new_shared_event_handle(&self) -> Result<SharedEventHandle, Error> {
         self.inner

@@ -1,8 +1,9 @@
 //! Safe heap, residency-set, and rasterization-rate extensions.
 
 use super::{
-    AccelerationStructure, Allocation, Buffer, Heap, RasterizationRateLayerDescriptor,
-    RasterizationRateMap, RasterizationRateMapDescriptor, ResidencySet, SamplePosition, Size,
+    AccelerationStructure, Allocation, Buffer, Heap, IndirectCommandBuffer,
+    RasterizationRateLayerDescriptor, RasterizationRateMap, RasterizationRateMapDescriptor,
+    ResidencySet, SamplePosition, Size,
 };
 use crate::Error;
 
@@ -329,6 +330,8 @@ pub enum ResidencyAllocation<'a> {
     Heap(&'a Heap),
     /// A Metal acceleration-structure allocation.
     AccelerationStructure(&'a AccelerationStructure),
+    /// A Metal indirect command buffer allocation.
+    IndirectCommandBuffer(&'a IndirectCommandBuffer),
     /// Another safe allocation wrapper.
     Other(&'a Allocation),
 }
@@ -341,6 +344,9 @@ impl<'a> ResidencyAllocation<'a> {
             Self::Heap(value) => metal_rust_ffi::ResidencyAllocation::Heap(&value.inner),
             Self::AccelerationStructure(value) => {
                 metal_rust_ffi::ResidencyAllocation::AccelerationStructure(&value.inner)
+            }
+            Self::IndirectCommandBuffer(value) => {
+                metal_rust_ffi::ResidencyAllocation::IndirectCommandBuffer(&value.inner)
             }
             Self::Other(value) => metal_rust_ffi::ResidencyAllocation::Other(&value.inner),
         }

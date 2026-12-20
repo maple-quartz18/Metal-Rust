@@ -393,6 +393,30 @@ impl Texture {
         }
     }
 
+    /// Imports a borrowed native texture and retains the same Objective-C object.
+    ///
+    /// This is intended for audited backend interoperation with a HAL that owns
+    /// an existing Metal texture. The returned wrapper keeps the source texture
+    /// alive but does not synchronize GPU work or validate the texture's use.
+    ///
+    /// # Safety
+    ///
+    /// `texture` must be a live object conforming to `MTLTexture` for the
+    /// duration of this call. The caller must preserve the texture's thread
+    /// affinity and must ensure all GPU reads and writes are synchronized with
+    /// every other owner of the underlying allocation.
+    #[doc(hidden)]
+    #[must_use]
+    pub unsafe fn from_mtl_texture(texture: &ProtocolObject<dyn MTLTexture>) -> Self {
+        // SAFETY: the caller guarantees a live MTLTexture; retaining creates an
+        // independently owned reference without changing native object identity.
+        let inner = unsafe {
+            Retained::retain(std::ptr::from_ref(texture).cast_mut())
+                .expect("a valid MTLTexture reference is non-null")
+        };
+        Self::new(inner)
+    }
+
     /// Returns a borrowed reference to the underlying Metal texture protocol object.
     ///
     /// This escape hatch is for audited low-level interoperability with APIs

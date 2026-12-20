@@ -608,6 +608,28 @@ facade_gpu_resource_id!(DepthStencilState);
 facade_gpu_resource_id!(SamplerState);
 facade_gpu_resource_id!(FunctionHandle);
 
+impl SamplerState {
+    /// Wraps a sampler imported through the FFI boundary.
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn from_ffi_sampler_state(
+        inner: metal_rust_ffi::__private::objects::metal::SamplerState,
+    ) -> Self {
+        Self::from_ffi(inner)
+    }
+}
+
+impl DepthStencilState {
+    /// Wraps a depth-stencil state imported through the FFI boundary.
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn from_ffi_depth_stencil_state(
+        inner: metal_rust_ffi::__private::objects::metal::DepthStencilState,
+    ) -> Self {
+        Self::from_ffi(inner)
+    }
+}
+
 impl CounterSet {
     /// Returns the counters in this set as owned wrappers.
     pub fn counters_vec(&self) -> Result<Vec<Counter>, Error> {

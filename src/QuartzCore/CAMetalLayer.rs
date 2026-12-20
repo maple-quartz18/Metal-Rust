@@ -17,6 +17,26 @@ impl ColorSpace {
     }
 }
 
+/// Read-only, automatically updated residency set belonging to a Metal layer.
+///
+/// ```compile_fail
+/// fn cannot_modify(set: &metal_rust::quartz_core::LayerResidencySet) {
+///     set.commit().unwrap();
+/// }
+/// ```
+pub struct LayerResidencySet {
+    pub(crate) inner: metal_rust_ffi::LayerResidencySet,
+}
+
+impl LayerResidencySet {
+    /// Wraps a residency set imported through the audited FFI boundary.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn from_ffi_layer_residency_set(inner: metal_rust_ffi::LayerResidencySet) -> Self {
+        Self { inner }
+    }
+}
+
 /// An owned `CAMetalLayer`.
 pub struct Layer {
     pub(crate) inner: metal_rust_ffi::Layer,
@@ -154,11 +174,11 @@ impl Layer {
         self.inner.set_wants_extended_dynamic_range_content(value);
     }
 
-    /// Returns the layer's residency set when supported by the runtime.
-    pub fn residency_set(&self) -> Result<crate::metal::ResidencySet, Error> {
+    /// Returns the layer's read-only residency set when supported by the runtime.
+    pub fn residency_set(&self) -> Result<LayerResidencySet, Error> {
         self.inner
             .residency_set()
-            .map(crate::metal::ResidencySet::from_ffi)
+            .map(|inner| LayerResidencySet { inner })
             .map_err(Error::from_ffi)
     }
 
@@ -177,6 +197,13 @@ pub struct Drawable {
 }
 
 impl Drawable {
+    /// Wraps a drawable imported through the audited FFI boundary.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn from_ffi_drawable(inner: metal_rust_ffi::Drawable) -> Self {
+        Self { inner }
+    }
+
     /// Returns the drawable's texture.
     #[must_use]
     pub fn texture(&self) -> Texture {

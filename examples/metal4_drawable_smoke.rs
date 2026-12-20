@@ -10,7 +10,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     layer.set_drawable_size(64.0, 64.0)?;
     let queue = device.new_mtl4_command_queue()?;
     let residency = layer.residency_set()?;
-    queue.add_residency_set(&residency)?;
+    queue.add_layer_residency_set(&residency)?;
     let drawable = layer.next_drawable()?;
     let texture = drawable.texture();
     let pass = RenderPassDescriptor::new()?;
@@ -23,6 +23,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     queue.signal_drawable(&drawable)?;
     drawable.present()?;
     submission.wait()?;
+    queue.remove_layer_residency_set(&residency)?;
     println!("Metal 4 drawable render, signal, present and GPU completion succeeded");
     Ok(())
 }

@@ -16,9 +16,10 @@ use crate::metal::generated_struct_types::ResourceID;
 use crate::metal::generated_value_types::{IntersectionFunctionSignature, SamplerAddressMode};
 use crate::metal::{Buffer, Function, Library, RenderPipelineDescriptor};
 use objc2::rc::Retained;
-use objc2::runtime::{AnyClass, AnyObject};
+use objc2::runtime::{AnyClass, AnyObject, ProtocolObject};
 use objc2::{msg_send, sel};
 use objc2_foundation::{NSData, NSError, NSRange, NSString, NSURL};
+use objc2_metal::{MTLDepthStencilState, MTLSamplerState};
 use std::ffi::CStr;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -984,6 +985,23 @@ impl DepthStencilDescriptor {
 }
 
 impl DepthStencilState {
+    /// Retains a native depth-stencil state for backend interoperation.
+    ///
+    /// # Safety
+    /// The state must be live and used on its own native device.
+    #[doc(hidden)]
+    #[must_use]
+    pub unsafe fn from_mtl_depth_stencil_state(
+        state: &ProtocolObject<dyn MTLDepthStencilState>,
+    ) -> Self {
+        // SAFETY: the caller supplies a live Objective-C object.
+        let inner = unsafe {
+            Retained::retain(std::ptr::from_ref(state).cast::<AnyObject>().cast_mut())
+                .expect("valid reference")
+        };
+        Self::from_inner(inner)
+    }
+
     /// Returns the opaque GPU resource identifier.
     pub fn gpu_resource_id(&self) -> Result<ResourceID, Error> {
         gpu_resource_id(self.as_inner(), "MTL::DepthStencilState::gpuResourceID")
@@ -991,6 +1009,21 @@ impl DepthStencilState {
 }
 
 impl SamplerState {
+    /// Retains a native sampler for backend interoperation.
+    ///
+    /// # Safety
+    /// The sampler must be live and used on its own native device.
+    #[doc(hidden)]
+    #[must_use]
+    pub unsafe fn from_mtl_sampler_state(state: &ProtocolObject<dyn MTLSamplerState>) -> Self {
+        // SAFETY: the caller supplies a live Objective-C object.
+        let inner = unsafe {
+            Retained::retain(std::ptr::from_ref(state).cast::<AnyObject>().cast_mut())
+                .expect("valid reference")
+        };
+        Self::from_inner(inner)
+    }
+
     /// Returns the opaque GPU resource identifier.
     pub fn gpu_resource_id(&self) -> Result<ResourceID, Error> {
         gpu_resource_id(self.as_inner(), "MTL::SamplerState::gpuResourceID")

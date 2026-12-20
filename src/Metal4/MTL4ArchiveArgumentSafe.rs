@@ -97,6 +97,9 @@ impl ArgumentTableDescriptor {
 }
 
 /// A Metal 4 argument table retaining the exact checked descriptor bounds.
+///
+/// Binding changes are rejected while GPU work using the table is in flight.
+/// Bound resources must remain resident and GPU access must be synchronized.
 #[derive(Clone)]
 pub struct ArgumentTable {
     pub(crate) inner: metal_rust_ffi::Mtl4ArgumentTable,

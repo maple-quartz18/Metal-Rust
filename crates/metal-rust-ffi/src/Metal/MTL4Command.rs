@@ -10,12 +10,13 @@ use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject, Sel};
 use objc2::{msg_send, sel};
-use objc2_foundation::{NSRange, NSString};
+use objc2_foundation::{NSArray, NSRange, NSString};
 use objc2_metal::{
-    MTL4BufferRange, MTL4CopySparseBufferMappingOperation, MTL4CopySparseTextureMappingOperation,
-    MTL4UpdateSparseBufferMappingOperation, MTL4UpdateSparseTextureMappingOperation, MTLBlitOption,
-    MTLBuffer, MTLDevice, MTLDrawable, MTLIndexType, MTLScissorRect, MTLSize,
-    MTLSparseTextureMappingMode, MTLVertexAmplificationViewMapping, MTLViewport,
+    MTL4BufferRange, MTL4CommandQueue, MTL4CopySparseBufferMappingOperation,
+    MTL4CopySparseTextureMappingOperation, MTL4UpdateSparseBufferMappingOperation,
+    MTL4UpdateSparseTextureMappingOperation, MTLBlitOption, MTLBuffer, MTLDevice, MTLDrawable,
+    MTLIndexType, MTLScissorRect, MTLSize, MTLSparseTextureMappingMode,
+    MTLVertexAmplificationViewMapping, MTLViewport,
 };
 
 use super::generated_object_types::{metal, metal4, metal4_fx};
@@ -35,7 +36,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
 static NEXT_MTL4_SUBMISSION_ID: AtomicU64 = AtomicU64::new(1);
-type CompletionState = Arc<(Mutex<Option<Result<(), Error>>>, Condvar)>;
+type CompletionCallback = Box<dyn FnOnce(Result<(), Error>) + Send + 'static>;
+#[derive(Default)]
+struct CompletionData {
+    result: Option<Result<(), Error>>,
+    callbacks: Vec<CompletionCallback>,
+}
+type CompletionState = Arc<(Mutex<CompletionData>, Condvar)>;
 
 /// A checked span of texture slices and mip levels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -180,6 +187,14 @@ fn validate_texture_region(
     operation: &str,
 ) -> Result<(objc2_metal::MTLOrigin, MTLSize), Error> {
     let (depth, slices, levels, _) = texture.layout();
+    let shift = u32::try_from(level).unwrap_or(u32::MAX);
+    let width = texture.width().checked_shr(shift).unwrap_or(0).max(1);
+    let height = texture.height().checked_shr(shift).unwrap_or(0).max(1);
+    let mip_depth = if texture.texture_type()? == super::TextureType::D3 {
+        depth.checked_shr(shift).unwrap_or(0).max(1)
+    } else {
+        1
+    };
     let end_x = region.origin.x.checked_add(region.size.width);
     let end_y = region.origin.y.checked_add(region.size.height);
     let end_z = region.origin.z.checked_add(region.size.depth);
@@ -188,9 +203,9 @@ fn validate_texture_region(
         || region.size.depth == 0
         || slice >= slices
         || level >= levels
-        || end_x.filter(|end| *end <= texture.width()).is_none()
-        || end_y.filter(|end| *end <= texture.height()).is_none()
-        || end_z.filter(|end| *end <= depth).is_none()
+        || end_x.filter(|end| *end <= width).is_none()
+        || end_y.filter(|end| *end <= height).is_none()
+        || end_z.filter(|end| *end <= mip_depth).is_none()
     {
         return Err(Error::invalid_argument(format!(
             "{operation} texture region is out of bounds"
@@ -201,13 +216,26 @@ fn validate_texture_region(
 
 fn validate_image_buffer_range(
     buffer: &super::Buffer,
+    texture: &super::Texture,
     offset: usize,
     bytes_per_row: usize,
     bytes_per_image: usize,
     size: Size,
     operation: &str,
 ) -> Result<(), Error> {
-    if bytes_per_row == 0 || (size.depth > 1 && bytes_per_image == 0) {
+    let bytes_per_pixel = super::mtl_texture::audited_bytes_per_pixel(texture.pixel_format())?;
+    let active_row = size
+        .width
+        .checked_mul(bytes_per_pixel)
+        .ok_or_else(|| Error::invalid_argument(format!("{operation} row size overflows")))?;
+    if (size.height > 1 && bytes_per_row < active_row)
+        || (size.height == 1 && bytes_per_row != 0 && bytes_per_row < active_row)
+    {
+        return Err(Error::invalid_argument(format!(
+            "{operation} row stride is too small"
+        )));
+    }
+    if size.depth > 1 && bytes_per_image == 0 {
         return Err(Error::invalid_argument(format!(
             "{operation} requires non-zero image strides"
         )));
@@ -222,9 +250,16 @@ fn validate_image_buffer_range(
         .saturating_sub(1)
         .checked_mul(bytes_per_image)
         .ok_or_else(|| Error::invalid_argument(format!("{operation} image stride overflows")))?;
-    let minimum = rows
-        .checked_add(images)
-        .and_then(|value| value.checked_add(bytes_per_row))
+    let image_footprint = rows
+        .checked_add(active_row)
+        .ok_or_else(|| Error::invalid_argument(format!("{operation} image footprint overflows")))?;
+    if size.depth > 1 && bytes_per_image < image_footprint {
+        return Err(Error::invalid_argument(format!(
+            "{operation} image stride is too small"
+        )));
+    }
+    let minimum = images
+        .checked_add(image_footprint)
         .ok_or_else(|| Error::invalid_argument(format!("{operation} buffer range overflows")))?;
     offset
         .checked_add(minimum)
@@ -586,6 +621,11 @@ impl AvailableCommandBuffer {
             inner: self.inner,
             submission_id: self.submission_id,
             active_encoder: false,
+            allocator: allocator.clone(),
+            retained_resources: std::cell::RefCell::new(Vec::new()),
+            snapshot_resource_ids: std::cell::RefCell::new(std::collections::HashSet::new()),
+            argument_tables: std::cell::RefCell::new(Vec::new()),
+            _thread_bound: crate::ThreadBound::new(),
         })
     }
 
@@ -616,9 +656,108 @@ pub struct RecordingCommandBuffer {
     pub(crate) inner: metal4::CommandBuffer,
     submission_id: u64,
     active_encoder: bool,
+    allocator: metal4::CommandAllocator,
+    retained_resources: std::cell::RefCell<Vec<Retained<AnyObject>>>,
+    snapshot_resource_ids: std::cell::RefCell<std::collections::HashSet<usize>>,
+    argument_tables: std::cell::RefCell<Vec<super::Mtl4ArgumentTable>>,
+    _thread_bound: crate::ThreadBound,
 }
 
 impl RecordingCommandBuffer {
+    fn retain_render_attachments(
+        &self,
+        descriptor: &metal4::RenderPassDescriptor,
+    ) -> Result<(), Error> {
+        let object = descriptor.as_inner();
+        for selector in [
+            sel!(colorAttachments),
+            sel!(depthAttachment),
+            sel!(stencilAttachment),
+        ] {
+            require_selector(object, selector, "MTL4 render pass attachments")?;
+        }
+        // SAFETY: these checked SDK properties return render-pass attachment descriptors.
+        let colors: Retained<AnyObject> = unsafe { msg_send![object, colorAttachments] };
+        require_selector(
+            &colors,
+            sel!(objectAtIndexedSubscript:),
+            "MTL4 color attachments",
+        )?;
+        let depth: Retained<AnyObject> = unsafe { msg_send![object, depthAttachment] };
+        let stencil: Retained<AnyObject> = unsafe { msg_send![object, stencilAttachment] };
+        let mut attachments = Vec::with_capacity(10);
+        for index in 0..8usize {
+            // SAFETY: Metal defines eight color attachment slots.
+            let attachment: Retained<AnyObject> =
+                unsafe { msg_send![&*colors, objectAtIndexedSubscript: index] };
+            attachments.push(attachment);
+        }
+        attachments.extend([depth, stencil]);
+        for attachment in attachments {
+            require_selector(&attachment, sel!(texture), "MTL4 attachment texture")?;
+            require_selector(
+                &attachment,
+                sel!(resolveTexture),
+                "MTL4 attachment resolve texture",
+            )?;
+            // SAFETY: these checked SDK properties return nullable MTLTexture objects.
+            let texture: Option<Retained<AnyObject>> = unsafe { msg_send![&*attachment, texture] };
+            let resolve: Option<Retained<AnyObject>> =
+                unsafe { msg_send![&*attachment, resolveTexture] };
+            for texture in [texture, resolve].into_iter().flatten() {
+                self.retain_object(&texture);
+            }
+        }
+        self.retain_object(object);
+        Ok(())
+    }
+    // Metal snapshots an argument table at each draw or dispatch. Keep the
+    // resources from each such snapshot alive, even if the table is changed
+    // again before the command buffer is submitted.
+    fn retain_argument_snapshot(&self) {
+        let tables = self.argument_tables.borrow();
+        let mut resources = self.retained_resources.borrow_mut();
+        let mut ids = self.snapshot_resource_ids.borrow_mut();
+        for table in tables.iter() {
+            for resource in table.retained_bindings() {
+                if ids.insert(Retained::as_ptr(&resource) as usize) {
+                    resources.push(resource);
+                }
+            }
+        }
+    }
+
+    fn retain_object(&self, object: &AnyObject) {
+        // SAFETY: a live Objective-C reference is retained for this submission.
+        let retained = unsafe { Retained::retain(std::ptr::from_ref(object).cast_mut()) }
+            .expect("a valid Objective-C reference is non-null");
+        self.retained_resources.borrow_mut().push(retained);
+    }
+
+    /// Retains a buffer until the GPU completes this submission. Residency and
+    /// access synchronization remain the caller's responsibility.
+    pub fn retain_buffer(&mut self, buffer: &super::Buffer) {
+        self.retain_object(buffer.as_any_object());
+    }
+
+    /// Retains a texture until the GPU completes this submission. Residency and
+    /// access synchronization remain the caller's responsibility.
+    pub fn retain_texture(&mut self, texture: &super::Texture) {
+        self.retain_object(texture.as_any_object());
+    }
+
+    /// Retains a layer drawable until GPU completion. The caller remains
+    /// responsible for drawable waits, signaling, residency, and presentation.
+    pub fn retain_drawable(&mut self, drawable: &LayerDrawable) {
+        self.retain_object((*drawable.inner).as_ref());
+    }
+
+    /// Retains a layer-owned read-only residency set until GPU completion.
+    /// Queue residency registration remains the caller's responsibility.
+    pub fn retain_layer_residency_set(&mut self, set: &crate::LayerResidencySet) {
+        self.retain_object(&set.inner);
+    }
+
     /// Encodes Metal4FX frame interpolation while this buffer is recording.
     #[doc(hidden)]
     pub fn encode_frame_interpolator(
@@ -708,6 +847,7 @@ impl RecordingCommandBuffer {
                 "a Metal 4 encoder is already active",
             ));
         }
+        self.retain_render_attachments(descriptor)?;
         let inner = if let Some(options) = options {
             self.inner
                 .render_encoder_with_options(descriptor, options)?
@@ -752,12 +892,18 @@ impl RecordingCommandBuffer {
 
     /// Makes one residency set available to this recording.
     pub fn use_residency_set(&self, set: &metal::ResidencySet) -> Result<(), Error> {
-        self.inner.use_residency_set(set)
+        self.inner.use_residency_set(set)?;
+        self.retain_object(set.as_inner());
+        Ok(())
     }
 
     /// Makes a non-empty residency-set slice available to this recording.
     pub fn use_residency_sets(&self, sets: &[&metal::ResidencySet]) -> Result<(), Error> {
-        self.inner.use_residency_sets(sets)
+        self.inner.use_residency_sets(sets)?;
+        for set in sets {
+            self.retain_object(set.as_inner());
+        }
+        Ok(())
     }
 
     /// Pushes a command-buffer debug group.
@@ -856,6 +1002,10 @@ impl RecordingCommandBuffer {
         Ok(EndedCommandBuffer {
             inner: self.inner,
             submission_id: self.submission_id,
+            allocator: self.allocator,
+            retained_resources: self.retained_resources.into_inner(),
+            argument_tables: self.argument_tables.into_inner(),
+            _thread_bound: crate::ThreadBound::new(),
         })
     }
 }
@@ -864,6 +1014,10 @@ impl RecordingCommandBuffer {
 pub struct EndedCommandBuffer {
     inner: metal4::CommandBuffer,
     submission_id: u64,
+    allocator: metal4::CommandAllocator,
+    retained_resources: Vec<Retained<AnyObject>>,
+    argument_tables: Vec<super::Mtl4ArgumentTable>,
+    _thread_bound: crate::ThreadBound,
 }
 
 /// An exclusively borrowed Metal 4 compute encoder.
@@ -876,11 +1030,13 @@ pub struct RecordingComputeEncoder<'a> {
 impl RecordingComputeEncoder<'_> {
     /// Dispatches a grid expressed in threadgroups.
     pub fn dispatch_threadgroups(&self, groups: Size, threads: Size) -> Result<(), Error> {
+        self.recording.retain_argument_snapshot();
         self.inner.dispatch_threadgroups(groups, threads)
     }
 
     /// Dispatches a grid expressed as individual threads.
     pub fn dispatch_threads(&self, grid: Size, threads: Size) -> Result<(), Error> {
+        self.recording.retain_argument_snapshot();
         self.inner.dispatch_threads(grid, threads)
     }
 
@@ -891,6 +1047,7 @@ impl RecordingComputeEncoder<'_> {
         offset: usize,
         threads: Size,
     ) -> Result<(), Error> {
+        self.recording.retain_argument_snapshot();
         let operation = "MTL4::ComputeCommandEncoder::dispatchThreadgroups(indirect)";
         let address = checked_buffer_address(buffer, offset, 12, 4, operation)?;
         let threads = validate_size(threads, operation)?;
@@ -904,6 +1061,7 @@ impl RecordingComputeEncoder<'_> {
         unsafe {
             msg_send![self.inner.as_inner(), dispatchThreadgroupsWithIndirectBuffer: address, threadsPerThreadgroup: threads]
         }
+        self.recording.retain_object(buffer.as_any_object());
         Ok(())
     }
 
@@ -913,6 +1071,7 @@ impl RecordingComputeEncoder<'_> {
         buffer: &super::Buffer,
         offset: usize,
     ) -> Result<(), Error> {
+        self.recording.retain_argument_snapshot();
         let operation = "MTL4::ComputeCommandEncoder::dispatchThreads(indirect)";
         // MTLDispatchThreadsIndirectArguments contains both three-dimensional
         // grid and threadgroup sizes (six uint32_t values).
@@ -924,6 +1083,7 @@ impl RecordingComputeEncoder<'_> {
         )?;
         // SAFETY: The checked address is derived from a retained MTLBuffer.
         unsafe { msg_send![self.inner.as_inner(), dispatchThreadsWithIndirectBuffer: address] }
+        self.recording.retain_object(buffer.as_any_object());
         Ok(())
     }
 
@@ -933,6 +1093,7 @@ impl RecordingComputeEncoder<'_> {
         commands: &metal::IndirectCommandBuffer,
         range: std::ops::Range<usize>,
     ) -> Result<(), Error> {
+        self.recording.retain_argument_snapshot();
         let operation = "MTL4::ComputeCommandEncoder::executeCommandsInBuffer(range)";
         let range = checked_range(commands.size()?, range, operation)?;
         require_selector(
@@ -954,8 +1115,9 @@ impl RecordingComputeEncoder<'_> {
         range_buffer: &super::Buffer,
         offset: usize,
     ) -> Result<(), Error> {
+        self.recording.retain_argument_snapshot();
         let operation = "MTL4::ComputeCommandEncoder::executeCommandsInBuffer(indirect)";
-        let address = checked_buffer_address(range_buffer, offset, 16, 4, operation)?;
+        let address = checked_buffer_address(range_buffer, offset, 8, 4, operation)?;
         require_selector(
             self.inner.as_inner(),
             sel!(executeCommandsInBuffer:indirectBuffer:),
@@ -987,6 +1149,7 @@ impl RecordingComputeEncoder<'_> {
         unsafe {
             msg_send![self.inner.as_inner(), fillBuffer: buffer.as_any_object(), range: range, value: value]
         }
+        self.recording.retain_object(buffer.as_any_object());
         Ok(())
     }
 
@@ -1015,6 +1178,8 @@ impl RecordingComputeEncoder<'_> {
         unsafe {
             msg_send![self.inner.as_inner(), copyFromBuffer: source.as_any_object(), sourceOffset: source_range.location, toBuffer: destination.as_any_object(), destinationOffset: destination_offset, size: source_range.length]
         }
+        self.recording.retain_object(source.as_any_object());
+        self.recording.retain_object(destination.as_any_object());
         Ok(())
     }
 
@@ -1030,6 +1195,7 @@ impl RecordingComputeEncoder<'_> {
         unsafe {
             msg_send![self.inner.as_inner(), generateMipmapsForTexture: texture.as_any_object()]
         }
+        self.recording.retain_object(texture.as_any_object());
         Ok(())
     }
 
@@ -1049,6 +1215,8 @@ impl RecordingComputeEncoder<'_> {
         unsafe {
             msg_send![self.inner.as_inner(), copyFromTexture: source.as_any_object(), toTexture: destination.as_any_object()]
         }
+        self.recording.retain_object(source.as_any_object());
+        self.recording.retain_object(destination.as_any_object());
         Ok(())
     }
 
@@ -1098,6 +1266,8 @@ impl RecordingComputeEncoder<'_> {
         unsafe {
             msg_send![self.inner.as_inner(), copyFromTexture: source.as_any_object(), sourceSlice: source_span.slice, sourceLevel: source_span.level, toTexture: destination.as_any_object(), destinationSlice: destination_slice, destinationLevel: destination_level, sliceCount: source_span.slice_count, levelCount: source_span.level_count]
         }
+        self.recording.retain_object(source.as_any_object());
+        self.recording.retain_object(destination.as_any_object());
         Ok(())
     }
 
@@ -1137,6 +1307,8 @@ impl RecordingComputeEncoder<'_> {
         unsafe {
             msg_send![self.inner.as_inner(), copyFromTexture: source.as_any_object(), sourceSlice: source_region.slice, sourceLevel: source_region.level, sourceOrigin: source_origin, sourceSize: source_size, toTexture: destination.as_any_object(), destinationSlice: destination_origin.slice, destinationLevel: destination_origin.level, destinationOrigin: objc2_metal::MTLOrigin::from(destination_origin.origin)]
         }
+        self.recording.retain_object(source.as_any_object());
+        self.recording.retain_object(destination.as_any_object());
         Ok(())
     }
 
@@ -1159,6 +1331,7 @@ impl RecordingComputeEncoder<'_> {
         )?;
         validate_image_buffer_range(
             destination,
+            source,
             layout.offset,
             layout.bytes_per_row,
             layout.bytes_per_image,
@@ -1189,6 +1362,8 @@ impl RecordingComputeEncoder<'_> {
                 msg_send![self.inner.as_inner(), copyFromTexture: source.as_any_object(), sourceSlice: source_region.slice, sourceLevel: source_region.level, sourceOrigin: origin, sourceSize: size, toBuffer: destination.as_any_object(), destinationOffset: layout.offset, destinationBytesPerRow: layout.bytes_per_row, destinationBytesPerImage: layout.bytes_per_image]
             }
         }
+        self.recording.retain_object(source.as_any_object());
+        self.recording.retain_object(destination.as_any_object());
         Ok(())
     }
 
@@ -1206,6 +1381,7 @@ impl RecordingComputeEncoder<'_> {
         validate_size(source_size, operation)?;
         validate_image_buffer_range(
             source,
+            destination,
             layout.offset,
             layout.bytes_per_row,
             layout.bytes_per_image,
@@ -1248,6 +1424,8 @@ impl RecordingComputeEncoder<'_> {
                 msg_send![self.inner.as_inner(), copyFromBuffer: source.as_any_object(), sourceOffset: layout.offset, sourceBytesPerRow: layout.bytes_per_row, sourceBytesPerImage: layout.bytes_per_image, sourceSize: size, toTexture: destination.as_any_object(), destinationSlice: destination_origin.slice, destinationLevel: destination_origin.level, destinationOrigin: origin]
             }
         }
+        self.recording.retain_object(source.as_any_object());
+        self.recording.retain_object(destination.as_any_object());
         Ok(())
     }
 
@@ -1687,7 +1865,20 @@ impl RecordingComputeEncoder<'_> {
         table: Option<&super::Mtl4ArgumentTable>,
     ) -> Result<(), Error> {
         self.inner
-            .set_argument_table(table.map(super::Mtl4ArgumentTable::as_generated))
+            .set_argument_table(table.map(super::Mtl4ArgumentTable::as_generated))?;
+        if let Some(table) = table {
+            self.recording
+                .retain_object(table.as_generated().as_inner());
+            self.recording
+                .argument_tables
+                .borrow_mut()
+                .push(table.clone());
+            self.recording
+                .retained_resources
+                .borrow_mut()
+                .extend(table.retained_bindings());
+        }
+        Ok(())
     }
 
     /// Binds the compute pipeline state.
@@ -1695,7 +1886,11 @@ impl RecordingComputeEncoder<'_> {
         &self,
         state: &super::ComputePipelineState,
     ) -> Result<(), Error> {
-        self.inner.set_compute_pipeline_state(state)
+        self.inner.set_compute_pipeline_state(state)?;
+        // SAFETY: a Metal protocol reference is backed by the same Objective-C object.
+        let object = unsafe { &*std::ptr::from_ref(&*state.inner).cast::<AnyObject>() };
+        self.recording.retain_object(object);
+        Ok(())
     }
 
     /// Configures compute threadgroup memory.
@@ -1751,6 +1946,7 @@ impl RecordingRenderEncoder<'_> {
 
     /// Dispatches one tile grid with validated dimensions.
     pub fn dispatch_threads_per_tile(&self, threads: Size) -> Result<(), Error> {
+        self.recording.retain_argument_snapshot();
         let operation = "MTL4::RenderCommandEncoder::dispatchThreadsPerTile";
         let threads = validate_size(threads, operation)?;
         require_selector(
@@ -1772,6 +1968,7 @@ impl RecordingRenderEncoder<'_> {
         index_buffer: &super::Buffer,
         index_range: std::ops::Range<usize>,
     ) -> Result<(), Error> {
+        self.recording.retain_argument_snapshot();
         self.draw_indexed_primitives_instanced(
             primitive,
             index_count,
@@ -1792,6 +1989,7 @@ impl RecordingRenderEncoder<'_> {
         index_range: std::ops::Range<usize>,
         instance_count: usize,
     ) -> Result<(), Error> {
+        self.recording.retain_argument_snapshot();
         let operation = "MTL4::RenderCommandEncoder::drawIndexedPrimitives";
         let (index_type, stride) = checked_index_type(index_type, operation)?;
         let range = checked_range(index_buffer.length(), index_range, operation)?;
@@ -1834,6 +2032,7 @@ impl RecordingRenderEncoder<'_> {
         index_buffer: &super::Buffer,
         draw: IndexedDraw,
     ) -> Result<(), Error> {
+        self.recording.retain_argument_snapshot();
         let operation = "MTL4::RenderCommandEncoder::drawIndexedPrimitives(base)";
         let (index_type, stride) = checked_index_type(draw.index_type, operation)?;
         let range = checked_range(index_buffer.length(), draw.index_range, operation)?;
@@ -1876,6 +2075,7 @@ impl RecordingRenderEncoder<'_> {
         buffer: &super::Buffer,
         offset: usize,
     ) -> Result<(), Error> {
+        self.recording.retain_argument_snapshot();
         let operation = "MTL4::RenderCommandEncoder::drawPrimitives(indirect)";
         let address = checked_buffer_address(buffer, offset, 16, 4, operation)?;
         require_selector(
@@ -1900,6 +2100,7 @@ impl RecordingRenderEncoder<'_> {
         arguments: &super::Buffer,
         arguments_offset: usize,
     ) -> Result<(), Error> {
+        self.recording.retain_argument_snapshot();
         let operation = "MTL4::RenderCommandEncoder::drawIndexedPrimitives(indirect)";
         let (index_type, stride) = checked_index_type(index_type, operation)?;
         let range = checked_range(index_buffer.length(), index_range, operation)?;
@@ -1936,6 +2137,7 @@ impl RecordingRenderEncoder<'_> {
         object_threads: Size,
         mesh_threads: Size,
     ) -> Result<(), Error> {
+        self.recording.retain_argument_snapshot();
         let operation = "MTL4::RenderCommandEncoder::drawMeshThreadgroups";
         let groups = validate_size(groups, operation)?;
         let object_threads = validate_size(object_threads, operation)?;
@@ -1959,6 +2161,7 @@ impl RecordingRenderEncoder<'_> {
         object_threads: Size,
         mesh_threads: Size,
     ) -> Result<(), Error> {
+        self.recording.retain_argument_snapshot();
         let operation = "MTL4::RenderCommandEncoder::drawMeshThreads";
         let grid = validate_size(grid, operation)?;
         let object_threads = validate_size(object_threads, operation)?;
@@ -1983,6 +2186,7 @@ impl RecordingRenderEncoder<'_> {
         object_threads: Size,
         mesh_threads: Size,
     ) -> Result<(), Error> {
+        self.recording.retain_argument_snapshot();
         let operation = "MTL4::RenderCommandEncoder::drawMeshThreadgroups(indirect)";
         let address = checked_buffer_address(buffer, offset, 12, 4, operation)?;
         let object_threads = validate_size(object_threads, operation)?;
@@ -2005,6 +2209,7 @@ impl RecordingRenderEncoder<'_> {
         commands: &metal::IndirectCommandBuffer,
         range: std::ops::Range<usize>,
     ) -> Result<(), Error> {
+        self.recording.retain_argument_snapshot();
         let operation = "MTL4::RenderCommandEncoder::executeCommandsInBuffer(range)";
         let range = checked_range(commands.size()?, range, operation)?;
         require_selector(
@@ -2026,8 +2231,9 @@ impl RecordingRenderEncoder<'_> {
         buffer: &super::Buffer,
         offset: usize,
     ) -> Result<(), Error> {
+        self.recording.retain_argument_snapshot();
         let operation = "MTL4::RenderCommandEncoder::executeCommandsInBuffer(indirect)";
-        let address = checked_buffer_address(buffer, offset, 16, 4, operation)?;
+        let address = checked_buffer_address(buffer, offset, 8, 4, operation)?;
         require_selector(
             self.inner.as_inner(),
             sel!(executeCommandsInBuffer:indirectBuffer:),
@@ -2191,6 +2397,7 @@ impl RecordingRenderEncoder<'_> {
         vertex_start: usize,
         vertex_count: usize,
     ) -> Result<(), Error> {
+        self.recording.retain_argument_snapshot();
         self.inner
             .draw_primitives(primitive, vertex_start, vertex_count)
     }
@@ -2203,6 +2410,7 @@ impl RecordingRenderEncoder<'_> {
         vertex_count: usize,
         instance_count: usize,
     ) -> Result<(), Error> {
+        self.recording.retain_argument_snapshot();
         self.inner
             .draw_primitives_instanced(primitive, vertex_start, vertex_count, instance_count)
     }
@@ -2216,6 +2424,7 @@ impl RecordingRenderEncoder<'_> {
         instance_count: usize,
         base_instance: usize,
     ) -> Result<(), Error> {
+        self.recording.retain_argument_snapshot();
         self.inner.draw_primitives_instanced_base_instance(
             primitive,
             vertex_start,
@@ -2243,7 +2452,20 @@ impl RecordingRenderEncoder<'_> {
         stages: RenderStages,
     ) -> Result<(), Error> {
         self.inner
-            .set_argument_table(table.map(super::Mtl4ArgumentTable::as_generated), stages)
+            .set_argument_table(table.map(super::Mtl4ArgumentTable::as_generated), stages)?;
+        if let Some(table) = table {
+            self.recording
+                .retain_object(table.as_generated().as_inner());
+            self.recording
+                .argument_tables
+                .borrow_mut()
+                .push(table.clone());
+            self.recording
+                .retained_resources
+                .borrow_mut()
+                .extend(table.retained_bindings());
+        }
+        Ok(())
     }
 
     /// Sets face culling mode.
@@ -2271,7 +2493,11 @@ impl RecordingRenderEncoder<'_> {
         &self,
         state: Option<&metal::DepthStencilState>,
     ) -> Result<(), Error> {
-        self.inner.set_depth_stencil_state(state)
+        self.inner.set_depth_stencil_state(state)?;
+        if let Some(state) = state {
+            self.recording.retain_object(state.as_inner());
+        }
+        Ok(())
     }
 
     /// Binds the render pipeline state.
@@ -2279,7 +2505,11 @@ impl RecordingRenderEncoder<'_> {
         &self,
         state: &super::RenderPipelineState,
     ) -> Result<(), Error> {
-        self.inner.set_render_pipeline_state(state)
+        self.inner.set_render_pipeline_state(state)?;
+        // SAFETY: a Metal protocol reference is backed by the same Objective-C object.
+        let object = unsafe { &*std::ptr::from_ref(&*state.inner).cast::<AnyObject>() };
+        self.recording.retain_object(object);
+        Ok(())
     }
 
     /// Sets the raster viewport.
@@ -2406,6 +2636,7 @@ impl RecordingMachineLearningEncoder<'_> {
 
     /// Dispatches the configured network using a retained intermediate heap.
     pub fn dispatch_network(&self, intermediates_heap: &metal::Heap) -> Result<(), Error> {
+        self.recording.retain_argument_snapshot();
         let operation = "MTL4::MachineLearningCommandEncoder::dispatchNetwork";
         require_selector(
             self.inner.as_inner(),
@@ -2652,6 +2883,40 @@ pub struct Metal4CommandQueue {
 }
 
 impl Metal4CommandQueue {
+    /// Retains a native Metal 4 queue for ordered backend interoperation.
+    ///
+    /// # Safety
+    /// The queue must be live, belong to the originating device, and all
+    /// submissions and drawable operations must be coordinated with its other
+    /// users. The returned thread-bound wrapper must stay on the thread where
+    /// it is constructed; the native MTL4CommandQueue may be retained and
+    /// imported by another thread under the same ordering contract.
+    #[doc(hidden)]
+    #[must_use]
+    pub unsafe fn from_mtl4_command_queue(queue: &ProtocolObject<dyn MTL4CommandQueue>) -> Self {
+        // SAFETY: the caller supplies a live native queue and the wrapper retains it.
+        let queue =
+            unsafe { Retained::retain(std::ptr::from_ref(queue).cast::<AnyObject>().cast_mut()) }
+                .expect("live Metal 4 queue");
+        Self::from_generated(metal4::CommandQueue::from_inner(queue))
+    }
+
+    /// Borrows the native queue for coordinated backend interoperation.
+    ///
+    /// # Safety
+    /// The caller must use this wrapper on its owning thread, retain the
+    /// native queue before this wrapper is dropped, preserve its device, and
+    /// coordinate all GPU operations across native queue users.
+    #[doc(hidden)]
+    #[must_use]
+    pub unsafe fn as_mtl4_command_queue(&self) -> &ProtocolObject<dyn MTL4CommandQueue> {
+        // SAFETY: this wrapper contains the same Objective-C MTL4CommandQueue object.
+        unsafe {
+            &*std::ptr::from_ref(self.inner.as_inner())
+                .cast::<ProtocolObject<dyn MTL4CommandQueue>>()
+        }
+    }
+
     pub(crate) const fn from_generated(inner: metal4::CommandQueue) -> Self {
         Self { inner }
     }
@@ -2681,9 +2946,29 @@ impl Metal4CommandQueue {
         self.inner.submit(buffers, options)
     }
 
+    /// Registers completion before committing, avoiding a post-submit race.
+    pub fn submit_with_callback(
+        &self,
+        buffers: Vec<EndedCommandBuffer>,
+        options: Option<&metal4::CommitOptions>,
+        callback: impl FnOnce(Result<(), Error>) + Send + 'static,
+    ) -> Result<SubmittedCommandBuffers, Error> {
+        self.inner.submit_with_callback(buffers, options, callback)
+    }
+
     /// Adds one residency set to the queue.
     pub fn add_residency_set(&self, set: &metal::ResidencySet) -> Result<(), Error> {
         self.inner.add_residency_set(set)
+    }
+
+    /// Adds a layer-owned read-only residency set to the queue.
+    pub fn add_layer_residency_set(&self, set: &crate::LayerResidencySet) -> Result<(), Error> {
+        self.inner.add_layer_residency_set(set)
+    }
+
+    /// Removes a layer-owned residency set from the queue.
+    pub fn remove_layer_residency_set(&self, set: &crate::LayerResidencySet) -> Result<(), Error> {
+        self.inner.remove_layer_residency_set(set)
     }
 
     /// Adds a non-empty slice of residency sets to the queue.
@@ -2924,18 +3209,49 @@ impl SubmittedCommandBuffers {
         self.count
     }
 
+    /// Whether Metal has reported completion, including a failed completion.
+    /// Call `wait` to obtain the completion result once this returns true.
+    pub fn is_complete(&self) -> Result<bool, Error> {
+        let (lock, _) = &*self.completion;
+        match lock.try_lock() {
+            Ok(result) => Ok(result.result.is_some()),
+            Err(std::sync::TryLockError::WouldBlock) => Ok(false),
+            Err(std::sync::TryLockError::Poisoned(_)) => {
+                Err(Error::unsupported("Metal 4 completion state was poisoned"))
+            }
+        }
+    }
+
+    /// Registers a one-shot callback. If complete, it runs before this call returns.
+    pub fn on_complete(
+        &self,
+        callback: impl FnOnce(Result<(), Error>) + Send + 'static,
+    ) -> Result<(), Error> {
+        let (lock, _) = &*self.completion;
+        let mut state = lock
+            .lock()
+            .map_err(|_| Error::unsupported("Metal 4 completion state was poisoned"))?;
+        if let Some(result) = state.result.clone() {
+            drop(state);
+            callback(result);
+        } else {
+            state.callbacks.push(Box::new(callback));
+        }
+        Ok(())
+    }
+
     /// Blocks without an async runtime until Metal reports completion.
     pub fn wait(self) -> Result<CompletedCommandBuffers, Error> {
         let (lock, ready) = &*self.completion;
         let mut result = lock
             .lock()
             .map_err(|_| Error::unsupported("Metal 4 completion state was poisoned"))?;
-        while result.is_none() {
+        while result.result.is_none() {
             result = ready
                 .wait(result)
                 .map_err(|_| Error::unsupported("Metal 4 completion state was poisoned"))?;
         }
-        result.take().expect("completion state checked")?;
+        result.result.clone().expect("completion state checked")?;
         Ok(CompletedCommandBuffers {
             count: self.count,
             submission_ids: self.submission_ids,
@@ -2987,6 +3303,25 @@ impl metal4::CommandQueue {
         buffers: Vec<EndedCommandBuffer>,
         options: Option<&metal4::CommitOptions>,
     ) -> Result<SubmittedCommandBuffers, Error> {
+        self.submit_impl(buffers, options, None)
+    }
+
+    /// Registers completion before committing, avoiding a post-submit race.
+    pub fn submit_with_callback(
+        &self,
+        buffers: Vec<EndedCommandBuffer>,
+        options: Option<&metal4::CommitOptions>,
+        callback: impl FnOnce(Result<(), Error>) + Send + 'static,
+    ) -> Result<SubmittedCommandBuffers, Error> {
+        self.submit_impl(buffers, options, Some(Box::new(callback)))
+    }
+
+    fn submit_impl(
+        &self,
+        buffers: Vec<EndedCommandBuffer>,
+        options: Option<&metal4::CommitOptions>,
+        callback: Option<CompletionCallback>,
+    ) -> Result<SubmittedCommandBuffers, Error> {
         if buffers.is_empty() {
             return Err(Error::invalid_argument(
                 "command buffer batch must not be empty",
@@ -2997,11 +3332,37 @@ impl metal4::CommandQueue {
             .iter()
             .map(|buffer| buffer.inner.as_inner() as *const AnyObject)
             .collect();
+        // Metal 4 does not retain command allocators for in-flight work. Keep
+        // each allocator and command buffer alive independently of the Rust
+        // submission token, including when that token is dropped immediately.
+        let table_bindings: Vec<_> = buffers
+            .iter()
+            .flat_map(|buffer| {
+                buffer
+                    .argument_tables
+                    .iter()
+                    .flat_map(|table| table.retained_bindings())
+            })
+            .collect();
+        let mut keepalive_objects: Vec<&AnyObject> = buffers
+            .iter()
+            .flat_map(|buffer| {
+                [buffer.inner.as_inner(), buffer.allocator.as_inner()]
+                    .into_iter()
+                    .chain(buffer.retained_resources.iter().map(|object| &**object))
+            })
+            .collect();
+        keepalive_objects.extend(table_bindings.iter().map(|object| &**object));
+        // Keep the native queue alive through asynchronous completion as well.
+        keepalive_objects.push(self.as_inner());
+        let keepalive = NSArray::from_slice(&keepalive_objects);
         let object = self.as_inner();
-        let options = options
-            .cloned()
-            .map(Ok)
-            .unwrap_or_else(metal4::CommitOptions::new)?;
+        // The exposed options currently have no configurable properties or
+        // user handlers. Use a fresh instance for each commit so its internal
+        // completion handler and retained objects cannot accumulate on a
+        // caller-owned options object reused across submissions.
+        let _ = options;
+        let options = metal4::CommitOptions::new()?;
         require_selector(
             options.as_inner(),
             sel!(addFeedbackHandler:),
@@ -3012,9 +3373,28 @@ impl metal4::CommandQueue {
             sel!(commit:count:options:),
             "MTL4::CommandQueue::commit(options)",
         )?;
-        let completion: CompletionState = Arc::new((Mutex::new(None), Condvar::new()));
+        let mut state = CompletionData::default();
+        if let Some(callback) = callback {
+            state.callbacks.push(callback);
+        }
+        let completion: CompletionState = Arc::new((Mutex::new(state), Condvar::new()));
         let callback_state = Arc::clone(&completion);
+        let table_counters: Vec<_> = buffers
+            .iter()
+            .flat_map(|buffer| {
+                buffer
+                    .argument_tables
+                    .iter()
+                    .map(|table| table.flight_counter())
+            })
+            .collect();
+        for counter in &table_counters {
+            counter.fetch_add(1, Ordering::AcqRel);
+        }
         let block = RcBlock::new(move |feedback: NonNull<AnyObject>| {
+            // The immutable Foundation array retains its Metal objects until
+            // Metal releases this feedback handler after workload completion.
+            let _ = keepalive.count();
             let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 // SAFETY: Metal invokes this block with a non-null object that
                 // conforms to MTL4CommitFeedback; error is a nullable NSError.
@@ -3023,10 +3403,21 @@ impl metal4::CommandQueue {
                 error.map_or(Ok(()), |error| Err(metal_error(&error)))
             }))
             .unwrap_or_else(|_| Err(Error::unsupported("Metal 4 feedback callback panicked")));
+            for counter in &table_counters {
+                counter.fetch_sub(1, Ordering::AcqRel);
+            }
             let (lock, ready) = &*callback_state;
-            if let Ok(mut slot) = lock.lock() {
-                *slot = Some(outcome);
+            let callbacks = if let Ok(mut state) = lock.lock() {
+                state.result = Some(outcome.clone());
+                let callbacks = std::mem::take(&mut state.callbacks);
                 ready.notify_all();
+                callbacks
+            } else {
+                Vec::new()
+            };
+            for callback in callbacks {
+                let result = outcome.clone();
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| callback(result)));
             }
         });
         // SAFETY: Selector availability is checked and RcBlock has the exact
@@ -3056,6 +3447,32 @@ impl metal4::CommandQueue {
         // SAFETY: Selector availability is checked and the generated wrapper
         // retains an object with MTLResidencySet identity.
         unsafe { msg_send![object, addResidencySet: set.as_inner()] }
+        Ok(())
+    }
+
+    /// Adds a layer-owned residency set without mutating it.
+    pub fn add_layer_residency_set(&self, set: &crate::LayerResidencySet) -> Result<(), Error> {
+        let object = self.as_inner();
+        require_selector(
+            object,
+            sel!(addResidencySet:),
+            "MTL4::CommandQueue::addResidencySet",
+        )?;
+        // SAFETY: selector is checked and the read-only wrapper retains the layer's residency set.
+        unsafe { msg_send![object, addResidencySet: &*set.inner] }
+        Ok(())
+    }
+
+    /// Removes a layer-owned residency set from the queue without mutating it.
+    pub fn remove_layer_residency_set(&self, set: &crate::LayerResidencySet) -> Result<(), Error> {
+        let object = self.as_inner();
+        require_selector(
+            object,
+            sel!(removeResidencySet:),
+            "MTL4::CommandQueue::removeResidencySet",
+        )?;
+        // SAFETY: selector is checked and the wrapper retains the layer's residency set.
+        unsafe { msg_send![object, removeResidencySet: &*set.inner] }
         Ok(())
     }
 
@@ -3772,6 +4189,189 @@ impl metal4::ComputeCommandEncoder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn render_recording_keeps_attachments_alive() {
+        let device = crate::Device::system_default().expect("Metal device");
+        let allocator = device.new_mtl4_command_allocator().unwrap();
+        let desc = super::super::TextureDescriptor::new_2d(
+            super::super::PixelFormat::RGBA8_UNORM,
+            4,
+            4,
+            super::super::ResourceOptions::ResourceStorageModeShared,
+            super::super::TextureUsage::RENDER_TARGET,
+        )
+        .unwrap();
+        let texture = device.new_texture(&desc).unwrap();
+        let weak = objc2::rc::Weak::new(texture.as_any_object());
+        let pass = metal4::RenderPassDescriptor::new().unwrap();
+        pass.set_color_attachment(
+            0,
+            &texture,
+            super::super::ClearColor::new(0.0, 0.0, 0.0, 1.0),
+        )
+        .unwrap();
+        let mut recording = device
+            .new_mtl4_command_buffer()
+            .unwrap()
+            .begin(&allocator, None)
+            .unwrap();
+        recording
+            .render_encoder(&pass, None)
+            .unwrap()
+            .end()
+            .unwrap();
+        drop(pass);
+        drop(texture);
+        let ended = recording.end().unwrap();
+        assert!(weak.load().is_some());
+        drop(ended);
+    }
+
+    #[test]
+    fn argument_table_keeps_bound_and_replaced_resources_for_recording() {
+        let device = crate::Device::system_default().expect("Metal device");
+        let allocator = device.new_mtl4_command_allocator().unwrap();
+        let mut descriptor = super::super::Mtl4ArgumentTableDescriptor::new();
+        descriptor.set_max_buffer_bind_count(1).unwrap();
+        let table = device.new_mtl4_argument_table(&descriptor).unwrap();
+        let first = device
+            .new_buffer(16, super::super::ResourceOptions::ResourceStorageModeShared)
+            .unwrap();
+        let second = device
+            .new_buffer(16, super::super::ResourceOptions::ResourceStorageModeShared)
+            .unwrap();
+        let weak_first = objc2::rc::Weak::new(first.as_any_object());
+        let weak_second = objc2::rc::Weak::new(second.as_any_object());
+        table.set_buffer(&first, 0, 0).unwrap();
+        let mut recording = device
+            .new_mtl4_command_buffer()
+            .unwrap()
+            .begin(&allocator, None)
+            .unwrap();
+        let encoder = recording.compute_encoder().unwrap();
+        encoder.set_argument_table(Some(&table)).unwrap();
+        encoder.end().unwrap();
+        table.set_buffer(&second, 0, 0).unwrap();
+        drop(first);
+        drop(second);
+        drop(table);
+        let ended = recording.end().unwrap();
+        assert!(weak_first.load().is_some());
+        assert!(weak_second.load().is_some());
+        drop(ended);
+        assert!(weak_first.load().is_none());
+        assert!(weak_second.load().is_none());
+    }
+
+    #[test]
+    fn argument_snapshots_keep_intermediate_bindings_alive() {
+        let device = crate::Device::system_default().expect("Metal device");
+        let allocator = device.new_mtl4_command_allocator().unwrap();
+        let mut descriptor = super::super::Mtl4ArgumentTableDescriptor::new();
+        descriptor.set_max_buffer_bind_count(1).unwrap();
+        let table = device.new_mtl4_argument_table(&descriptor).unwrap();
+        let first = device
+            .new_buffer(16, super::super::ResourceOptions::ResourceStorageModeShared)
+            .unwrap();
+        let intermediate = device
+            .new_buffer(16, super::super::ResourceOptions::ResourceStorageModeShared)
+            .unwrap();
+        let last = device
+            .new_buffer(16, super::super::ResourceOptions::ResourceStorageModeShared)
+            .unwrap();
+        let weak = objc2::rc::Weak::new(intermediate.as_any_object());
+        table.set_buffer(&first, 0, 0).unwrap();
+        let mut recording = device
+            .new_mtl4_command_buffer()
+            .unwrap()
+            .begin(&allocator, None)
+            .unwrap();
+        let encoder = recording.compute_encoder().unwrap();
+        encoder.set_argument_table(Some(&table)).unwrap();
+        table.set_buffer(&intermediate, 0, 0).unwrap();
+        // This is the retention operation called at each dispatch/draw.
+        encoder.recording.retain_argument_snapshot();
+        table.set_buffer(&last, 0, 0).unwrap();
+        drop(intermediate);
+        assert!(weak.load().is_some());
+        encoder.end().unwrap();
+        drop(recording);
+        assert!(weak.load().is_none());
+    }
+
+    #[test]
+    fn encoded_buffer_fill_retains_buffer_until_command_is_discarded() {
+        let device = crate::Device::system_default().expect("Metal device");
+        let allocator = device.new_mtl4_command_allocator().expect("allocator");
+        let buffer = device
+            .new_buffer(16, super::super::ResourceOptions::ResourceStorageModeShared)
+            .unwrap();
+        let weak_buffer = objc2::rc::Weak::new(buffer.as_any_object());
+        let mut recording = device
+            .new_mtl4_command_buffer()
+            .unwrap()
+            .begin(&allocator, None)
+            .unwrap();
+        let encoder = recording.compute_encoder().unwrap();
+        encoder.fill_buffer(&buffer, 0..16, 7).unwrap();
+        encoder.end().unwrap();
+        drop(buffer);
+        let ended = recording.end().unwrap();
+        assert!(weak_buffer.load().is_some());
+        drop(ended);
+        assert!(weak_buffer.load().is_none());
+    }
+
+    #[test]
+    fn submitted_work_keeps_allocator_alive_after_token_drop() {
+        let device = crate::Device::system_default().expect("Metal device");
+        let queue = device.new_mtl4_command_queue().expect("Metal 4 queue");
+        let signaler = device.new_mtl4_command_queue().expect("Metal 4 queue");
+        let event = device.new_event().expect("Metal event");
+        let allocator = device.new_mtl4_command_allocator().expect("allocator");
+        let weak_allocator = objc2::rc::Weak::new(allocator.as_inner());
+        let buffer = device
+            .new_buffer(16, super::super::ResourceOptions::ResourceStorageModeShared)
+            .unwrap();
+        let weak_buffer = objc2::rc::Weak::new(buffer.as_any_object());
+        let mut recording = device
+            .new_mtl4_command_buffer()
+            .unwrap()
+            .begin(&allocator, None)
+            .unwrap();
+        recording.retain_buffer(&buffer);
+        drop(buffer);
+        drop(allocator);
+        assert!(
+            weak_allocator.load().is_some(),
+            "recording must retain its allocator"
+        );
+        queue.wait_for_event(&event, 1).unwrap();
+        let pending = queue.submit(vec![recording.end().unwrap()], None).unwrap();
+        assert!(!pending.is_complete().unwrap());
+        drop(pending);
+        let retained_during_execution = weak_allocator.load().is_some();
+        let buffer_retained_during_execution = weak_buffer.load().is_some();
+        signaler.signal_event(&event, 1).unwrap();
+        let tail_allocator = device.new_mtl4_command_allocator().unwrap();
+        let tail = device
+            .new_mtl4_command_buffer()
+            .unwrap()
+            .begin(&tail_allocator, None)
+            .unwrap()
+            .end()
+            .unwrap();
+        queue.submit(vec![tail], None).unwrap().wait().unwrap();
+        assert!(
+            retained_during_execution,
+            "dropping the token released an in-flight allocator"
+        );
+        assert!(
+            buffer_retained_during_execution,
+            "dropping the token released an in-flight buffer"
+        );
+    }
 
     #[test]
     fn dispatch_dimensions_must_be_non_zero() {
