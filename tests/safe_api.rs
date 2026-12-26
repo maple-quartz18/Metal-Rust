@@ -26,6 +26,8 @@ fn skipped(reason: impl std::fmt::Display) {
 }
 
 assert_not_impl_any!(metal_rust::Device: Send, Sync);
+assert_not_impl_any!(metal_rust_ffi::Device: Send, Sync);
+assert_not_impl_any!(metal_rust_ffi::Texture: Send, Sync);
 assert_not_impl_any!(metal_rust::CommandQueue: Send, Sync);
 assert_not_impl_any!(metal_rust::Library: Send, Sync);
 assert_not_impl_any!(metal_rust::RenderPipelineState: Send, Sync);
@@ -33,6 +35,43 @@ assert_not_impl_any!(metal_rust::ComputePipelineState: Send, Sync);
 assert_not_impl_any!(metal_rust::Buffer: Send, Sync);
 assert_not_impl_any!(metal_rust::Texture: Send, Sync);
 assert_not_impl_any!(metal_rust::CommandBuffer: Send, Sync);
+
+#[test]
+fn backend_owned_ffi_wrappers_enter_facade_without_raw_objects() {
+    let Some(ffi_device) = metal_rust_ffi::Device::system_default() else {
+        skipped("no default Metal device");
+        return;
+    };
+    let descriptor = metal_rust_ffi::TextureDescriptor::new_2d(
+        PixelFormat::RGBA8_UNORM,
+        4,
+        4,
+        ResourceOptions::SHARED,
+        TextureUsage::SHADER_READ,
+    )
+    .unwrap();
+    let ffi_texture = ffi_device.new_texture(&descriptor).unwrap();
+    let device = Device::__private_from_ffi(ffi_device);
+    let texture = metal_rust::Texture::__private_from_ffi(ffi_texture);
+    assert_eq!((texture.width(), texture.height()), (4, 4));
+    let queue = device.new_command_queue(None).unwrap();
+    let expected = [17_u8, 61, 123, 255].repeat(16);
+    let region = Region::new(Origin::new(0, 0, 0), Size::new(4, 4, 1));
+    texture.replace_region_2d(region, 0, &expected, 16).unwrap();
+    let mut command = queue.command_buffer().unwrap();
+    let blit = command.blit_encoder().unwrap();
+    let readback = blit.read_texture(&texture, region).unwrap();
+    blit.end_encoding();
+    let completed = command.commit().wait().unwrap();
+    let data = completed.resolve_texture(readback).unwrap();
+    for row in 0..4 {
+        let start = row * data.bytes_per_row;
+        assert_eq!(
+            &data.bytes[start..start + 16],
+            &expected[row * 16..(row + 1) * 16]
+        );
+    }
+}
 
 #[test]
 fn checked_value_constructors_are_stable() {

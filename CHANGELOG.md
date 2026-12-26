@@ -5,6 +5,10 @@
 - Add a hidden backend bridge from the safe device wrapper to its audited FFI
   wrapper for integrations such as wgpu-hal. Native object extraction remains
   unsafe and the facade wrapper remains `!Send + !Sync`.
+- Add audited typed-borrow imports for external native Metal devices and textures;
+  retain independent references, verify protocol and device/usage requirements,
+  and adopt already-owned FFI wrappers through hidden facade bridges. Native
+  queue ordering and resource backing remain the backend adapter's responsibility.
 
 ## 1.0.0 - 2026-08-02
 

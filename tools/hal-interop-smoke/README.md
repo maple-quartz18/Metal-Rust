@@ -1,7 +1,7 @@
 # Metal-Rust / `wgpu-hal` interop smoke test
 
 This standalone macOS program verifies that Metal-Rust can hand retained native
-objects to the exact `wgpu-hal` 29.0.0 Metal backend without adding a HAL
+objects to the exact `wgpu-hal` 31.0.1 Metal backend without adding a HAL
 dependency to either production crate.
 
 The default run creates two shared RGBA8 textures on one `MTLDevice`, uploads a

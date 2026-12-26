@@ -13,9 +13,9 @@ use crate::metal::generated_value_types::{
 use crate::metal::{
     Buffer, Device, PixelFormat, Region, ResourceOptions, StorageMode, TextureType, TextureUsage,
 };
-use objc2::msg_send;
 use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, ProtocolObject};
+use objc2::runtime::{AnyObject, AnyProtocol, NSObjectProtocol, ProtocolObject};
+use objc2::{Message, msg_send};
 use objc2_foundation::NSRange;
 use objc2_metal::{
     MTLCPUCacheMode, MTLHazardTrackingMode, MTLResource, MTLSparsePageSize, MTLStorageMode,
@@ -391,6 +391,53 @@ impl Texture {
             inner,
             _thread_bound: ThreadBound::new(),
         }
+    }
+
+    /// Retains an existing Metal texture on the specified native device.
+    ///
+    /// The import does not allocate or copy texture storage. The requested
+    /// usage flags must be present in the native texture's declared usage;
+    /// `TextureUsage::UNKNOWN` requests no explicit usage bits. This check
+    /// does not allocate missing capabilities or change the native texture.
+    ///
+    /// # Safety
+    ///
+    /// `native` must be a genuine, live Apple Metal texture, with valid backing
+    /// storage for the lifetime of this wrapper and its clones. The caller
+    /// must preserve thread affinity; keep the format, layout, storage and
+    /// resource usage compatible with each operation; ensure contents are
+    /// initialized before reads; and synchronize all CPU and GPU access with
+    /// the external owner. Do not alias, recycle, or make the backing storage
+    /// purgeable or otherwise invalid while this wrapper or its submitted work
+    /// uses it. MetalFX-specific format, size, usage, residency and event
+    /// requirements remain the adapter's responsibility. The runtime checks
+    /// cannot prove these conditions or establish a GPU ownership handoff.
+    #[doc(hidden)]
+    pub unsafe fn from_mtl_texture_borrowed(
+        device: &Device,
+        native: &ProtocolObject<dyn MTLTexture>,
+        required_usage: TextureUsage,
+    ) -> Result<Self, Error> {
+        let protocol = AnyProtocol::get(c"MTLTexture")
+            .ok_or_else(|| Error::unsupported("MTLTexture protocol is unavailable"))?;
+        if !native.conformsToProtocol(protocol) {
+            return Err(Error::invalid_argument(
+                "native object does not conform to MTLTexture",
+            ));
+        }
+        let native_device = native.device();
+        if !std::ptr::eq(&*native_device, &*device.inner) {
+            return Err(Error::invalid_argument(
+                "native texture belongs to a different Metal device",
+            ));
+        }
+        let required = required_usage.as_raw();
+        if native.usage().0 & required != required {
+            return Err(Error::invalid_argument(
+                "native texture is missing required usage flags",
+            ));
+        }
+        Ok(Self::new(native.retain()))
     }
 
     /// Returns a borrowed reference to the underlying Metal texture protocol object.
@@ -950,6 +997,270 @@ fn texture_source_span(
 mod tests {
     use super::*;
     use crate::metal::{Origin, Size};
+
+    #[cfg(target_os = "macos")]
+    fn external_rgba_texture(
+        native_device: &ProtocolObject<dyn objc2_metal::MTLDevice>,
+    ) -> Retained<ProtocolObject<dyn MTLTexture>> {
+        use objc2_metal::MTLDevice as _;
+        let descriptor = TextureDescriptor::new_2d(
+            PixelFormat::RGBA8_UNORM,
+            4,
+            4,
+            ResourceOptions::SHARED,
+            TextureUsage::SHADER_READ,
+        )
+        .unwrap();
+        native_device
+            .newTextureWithDescriptor(&descriptor.inner)
+            .expect("native texture allocation")
+    }
+
+    #[cfg(target_os = "macos")]
+    fn external_gpu_upload(
+        native_device: &ProtocolObject<dyn objc2_metal::MTLDevice>,
+        native_texture: &ProtocolObject<dyn MTLTexture>,
+        bytes: &[u8],
+    ) {
+        use objc2_metal::{
+            MTLBlitCommandEncoder, MTLCommandBuffer, MTLCommandBufferStatus, MTLCommandEncoder,
+            MTLCommandQueue, MTLDevice, MTLOrigin, MTLSize,
+        };
+        assert_eq!(bytes.len(), 64);
+        assert!(std::ptr::eq(&*native_texture.device(), native_device));
+        assert_eq!((native_texture.width(), native_texture.height()), (4, 4));
+        assert_eq!(
+            native_texture.pixelFormat(),
+            PixelFormat::RGBA8_UNORM.as_objc()
+        );
+        assert_eq!(native_texture.textureType(), TextureType::D2.as_objc());
+        assert_eq!(native_texture.mipmapLevelCount(), 1);
+        assert_eq!(native_texture.arrayLength(), 1);
+        assert_eq!(native_texture.sampleCount(), 1);
+        assert!(!native_texture.isFramebufferOnly());
+        let source = NonNull::new(bytes.as_ptr().cast_mut().cast::<c_void>()).unwrap();
+        // SAFETY: source covers all 64 bytes for this synchronous buffer-copy
+        // allocation, and native_device is a live Apple Metal device.
+        let upload = unsafe {
+            native_device.newBufferWithBytes_length_options(
+                source,
+                bytes.len(),
+                ResourceOptions::SHARED.as_objc(),
+            )
+        }
+        .unwrap();
+        let queue = native_device.newCommandQueue().unwrap();
+        let command = queue.commandBuffer().unwrap();
+        let blit = command.blitCommandEncoder().unwrap();
+        // SAFETY: both allocations are on this native device, the source
+        // covers the complete tightly packed RGBA8 4x4 region, and they remain
+        // live and exclusively used until native queue completion below.
+        unsafe {
+            blit.copyFromBuffer_sourceOffset_sourceBytesPerRow_sourceBytesPerImage_sourceSize_toTexture_destinationSlice_destinationLevel_destinationOrigin(
+                &upload,
+                0,
+                16,
+                64,
+                MTLSize { width: 4, height: 4, depth: 1 },
+                native_texture,
+                0,
+                0,
+                MTLOrigin { x: 0, y: 0, z: 0 },
+            );
+        }
+        blit.endEncoding();
+        command.commit();
+        command.waitUntilCompleted();
+        assert_eq!(command.status(), MTLCommandBufferStatus::Completed);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn native_borrowed_interop_retains_both_objects_and_reads_exact_pixels() {
+        let Some(native_device) = objc2_metal::MTLCreateSystemDefaultDevice() else {
+            eprintln!("HARDWARE_SKIP: no default Metal device");
+            return;
+        };
+        let native_texture = external_rgba_texture(&native_device);
+        let expected: Vec<u8> = (0_u8..64)
+            .map(|value| value.wrapping_mul(37).wrapping_add(17))
+            .collect();
+        external_gpu_upload(&native_device, &native_texture, &expected);
+        // SAFETY: both native objects come from Apple Metal, remain live,
+        // share one device, and all use in this test stays on this thread.
+        let device = unsafe { Device::from_mtl_device_borrowed(&native_device) }.unwrap();
+        // SAFETY: the native device and wrapper are live on this thread.
+        assert!(std::ptr::eq(
+            unsafe { device.as_mtl_device() },
+            &*native_device
+        ));
+        // SAFETY: the real native texture was created on this device; no
+        // command or external CPU/GPU access to it occurs concurrently.
+        let first = unsafe {
+            Texture::from_mtl_texture_borrowed(&device, &native_texture, TextureUsage::SHADER_READ)
+        }
+        .unwrap();
+        // SAFETY: both owners are live and the borrowed object is only used
+        // for a same-thread identity comparison.
+        assert!(std::ptr::eq(
+            unsafe { first.as_mtl_texture() },
+            &*native_texture
+        ));
+        drop(first);
+        assert_eq!(native_texture.width(), 4);
+        // SAFETY: the external owner is still alive; the same-thread test
+        // now imports an independent reference for its exclusive use.
+        let texture = unsafe {
+            Texture::from_mtl_texture_borrowed(&device, &native_texture, TextureUsage::SHADER_READ)
+        }
+        .unwrap();
+        drop(native_texture);
+        drop(native_device);
+
+        let region = Region::new(Origin::new(0, 0, 0), Size::new(4, 4, 1));
+        // The native producer already completed. Read the very same texture
+        // on an independent queue without a second upload or texture copy.
+        let queue = device.new_command_queue(None).unwrap();
+        let mut command = queue.command_buffer().unwrap();
+        let blit = command.blit_encoder().unwrap();
+        let readback = blit.read_texture(&texture, region).unwrap();
+        blit.end_encoding();
+        let completed = command.commit().wait().unwrap();
+        let data = completed.resolve_texture(readback).unwrap();
+        for row in 0..4 {
+            let start = row * data.bytes_per_row;
+            assert_eq!(
+                &data.bytes[start..start + 16],
+                &expected[row * 16..(row + 1) * 16]
+            );
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn native_borrowed_interop_metal4_consumer_when_available() {
+        use crate::metal::generated_object_types::metal::ResidencySetDescriptor;
+        use crate::{BufferImageLayout, ResidencyAllocation, TextureRegionSelection};
+        let Some(native_device) = objc2_metal::MTLCreateSystemDefaultDevice() else {
+            eprintln!("HARDWARE_SKIP: no default Metal device");
+            return;
+        };
+        // SAFETY: this is a live native device and only this test thread uses
+        // the imported wrapper and its queues.
+        let device = unsafe { Device::from_mtl_device_borrowed(&native_device) }.unwrap();
+        let queue = match device.new_mtl4_command_queue() {
+            Ok(queue) => queue,
+            Err(error) if !error.invalid_argument && error.code.is_none() => {
+                eprintln!("HARDWARE_SKIP: {}", error.message);
+                return;
+            }
+            Err(error) => panic!("unexpected Metal 4 queue error: {error:?}"),
+        };
+        let native_texture = external_rgba_texture(&native_device);
+        let expected: Vec<u8> = (0_u8..64)
+            .map(|value| value.wrapping_mul(19).wrapping_add(43))
+            .collect();
+        external_gpu_upload(&native_device, &native_texture, &expected);
+        // SAFETY: the native producer has completed and the texture is live,
+        // same-device, initialized and used exclusively by this consumer now.
+        let texture = unsafe {
+            Texture::from_mtl_texture_borrowed(&device, &native_texture, TextureUsage::SHADER_READ)
+        }
+        .unwrap();
+        drop(native_texture);
+        drop(native_device);
+        let output = device
+            .new_buffer(expected.len(), ResourceOptions::SHARED)
+            .unwrap();
+        let residency = device
+            .new_residency_set(&ResidencySetDescriptor::new().unwrap())
+            .unwrap();
+        residency
+            .add_allocations(&[
+                ResidencyAllocation::Texture(&texture),
+                ResidencyAllocation::Buffer(&output),
+            ])
+            .unwrap();
+        residency.commit().unwrap();
+        queue.add_residency_set(&residency).unwrap();
+        let allocator = device.new_mtl4_command_allocator().unwrap();
+        let mut command = device
+            .new_mtl4_command_buffer()
+            .unwrap()
+            .begin(&allocator, None)
+            .unwrap();
+        let encoder = command.compute_encoder().unwrap();
+        encoder
+            .copy_texture_to_buffer(
+                &texture,
+                TextureRegionSelection {
+                    slice: 0,
+                    level: 0,
+                    region: Region::new(Origin::new(0, 0, 0), Size::new(4, 4, 1)),
+                },
+                &output,
+                BufferImageLayout {
+                    offset: 0,
+                    bytes_per_row: 16,
+                    bytes_per_image: 64,
+                },
+                None,
+            )
+            .unwrap();
+        encoder.end().unwrap();
+        queue
+            .submit(vec![command.end().unwrap()], None)
+            .unwrap()
+            .wait()
+            .unwrap();
+        assert_eq!(output.read(0, expected.len()).unwrap(), expected);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn native_borrowed_texture_rejects_missing_usage() {
+        let Some(native_device) = objc2_metal::MTLCreateSystemDefaultDevice() else {
+            eprintln!("HARDWARE_SKIP: no default Metal device");
+            return;
+        };
+        let native_texture = external_rgba_texture(&native_device);
+        // SAFETY: the Apple-created device and texture are live and only
+        // touched on this thread. No work has been submitted to the texture.
+        let device = unsafe { Device::from_mtl_device_borrowed(&native_device) }.unwrap();
+        // SAFETY: the native texture is genuine and live on this device;
+        // the requested invalid usage must be rejected before import.
+        let rejected = unsafe {
+            Texture::from_mtl_texture_borrowed(&device, &native_texture, TextureUsage::SHADER_WRITE)
+        };
+        let error = rejected.err().expect("missing usage must be rejected");
+        assert!(error.invalid_argument);
+        assert!(error.message.contains("usage flags"));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn native_borrowed_texture_rejects_other_device_when_available() {
+        let Some(native_device) = objc2_metal::MTLCreateSystemDefaultDevice() else {
+            eprintln!("HARDWARE_SKIP: no default Metal device");
+            return;
+        };
+        let Some(other) = crate::all_devices()
+            .into_iter()
+            .find(|device| !std::ptr::eq(&*device.inner, &*native_device))
+        else {
+            eprintln!("HARDWARE_SKIP: a second native Metal device is unavailable");
+            return;
+        };
+        let native_texture = external_rgba_texture(&native_device);
+        // SAFETY: both Metal devices and the native texture are genuine and
+        // live on this thread. No texture use follows the rejected import.
+        let rejected = unsafe {
+            Texture::from_mtl_texture_borrowed(&other, &native_texture, TextureUsage::SHADER_READ)
+        };
+        let error = rejected.err().expect("different device must be rejected");
+        assert!(error.invalid_argument);
+        assert!(error.message.contains("different Metal device"));
+    }
 
     #[test]
     fn source_span_covers_final_texel_row_and_image() {

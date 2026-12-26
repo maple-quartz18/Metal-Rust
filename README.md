@@ -127,7 +127,7 @@ so a carefully audited backend adapter can share the same allocations rather
 than duplicate them merely to cross a library boundary.
 
 The existing
-[Metal-Rust / wgpu-hal 29 interop smoke](tools/hal-interop-smoke/README.md)
+[Metal-Rust / wgpu-hal 31 interop smoke](tools/hal-interop-smoke/README.md)
 demonstrates the supported direction: Metal-Rust FFI objects are retained and
 imported into `wgpu-hal` on the same native `MTLDevice`. The test uploads a known
 4×4 RGBA8 pattern, hands the textures to a separate HAL queue, performs a GPU
@@ -154,18 +154,26 @@ let raw_source_texture = unsafe { source.as_mtl_texture() }.retain();
 The surrounding adapter owns the safety contract: device identity, reference
 ownership, texture format and usage, hazard tracking, residency, queue
 ordering, and GPU completion. The public `metal-rust` facade intentionally
-does not provide raw texture or drawable access. A hidden device bridge exists
-for backend integration, but it is not a general public raw-pointer API.
+does not provide raw texture or drawable access. Hidden device and texture bridges exist
+for backend integration, but they are not general public raw-pointer APIs.
 The native extraction calls remain unsafe in the FFI layer. The test-only HAL
 dependency does not become a production dependency of either crate.
 
-**Inbound interop is a roadmap item.** Importing arbitrary existing
-`objc2-metal` devices or textures into the safe facade needs an explicit
-audited retain/import adapter; a general public `from_raw_retained` constructor
-is not available today. A potential use case is adding a MetalFX upscaler to an
-existing native renderer while preserving its rendering path and reusing its
-color, depth, and motion-vector resources. This remains an integration goal,
-not a shipped result or measured performance improvement.
+**Inbound interop:** audited backend adapters can import a live, typed borrowed
+`MTLDevice` and `MTLTexture` through the hidden FFI methods
+`Device::from_mtl_device_borrowed` and `Texture::from_mtl_texture_borrowed`.
+Each successful import retains an independent reference to the same native
+object; the texture import checks protocol conformance, native device identity,
+and requested texture usage bits before retaining. Importing an already-owned
+FFI wrapper into the safe facade uses `Device::__private_from_ffi` or
+`Texture::__private_from_ffi` without exposing a native pointer there.
+These are unsafe, narrowly audited FFI entry points for backend adapters, not a
+safe arbitrary-pointer constructor. They do not synchronize queues or validate
+all MetalFX binding requirements.
+
+See [native interop contract and test commands](docs/NATIVE_INTEROP.md) for the
+complete ownership, texture, and cross-queue requirements. The added hardware
+scenarios are not claims of completed native execution or benchmark results.
 
 ## Runtime feature detection and fallback
 

@@ -82,7 +82,7 @@ class SafetyCheckerTests(unittest.TestCase):
             findings = CHECKER.run_audit(root)
             self.assertTrue(any(item.category == "ffi-public-unsafe" for item in findings))
 
-    def test_only_three_exact_reviewed_native_accessors_are_allowlisted(self) -> None:
+    def test_only_exact_reviewed_native_interop_methods_are_allowlisted(self) -> None:
         with self.workspace() as temporary:
             root = Path(temporary)
             ffi = root / "crates" / "metal-rust-ffi" / "src"
@@ -101,6 +101,11 @@ class SafetyCheckerTests(unittest.TestCase):
                 "impl Device {\n"
                 "    /// # Safety\n"
                 "    /// Caller keeps the HAL device on this native device.\n"
+                "    pub unsafe fn from_mtl_device_borrowed(\n"
+                "        native: &ProtocolObject<dyn MTLDevice>,\n"
+                "    ) -> Result<Self, Error> { loop {} }\n"
+                "    /// # Safety\n"
+                "    /// Caller maintains the native device and thread contract.\n"
                 "    pub unsafe fn as_mtl_device(&self) -> &ProtocolObject<dyn MTLDevice> {\n"
                 "        loop {}\n"
                 "    }\n"
@@ -109,6 +114,13 @@ class SafetyCheckerTests(unittest.TestCase):
             (metal / "MTLTexture.rs").write_text(
                 "pub struct Texture;\n"
                 "impl Texture {\n"
+                "    /// # Safety\n"
+                "    /// Caller validates texture metadata and GPU synchronization.\n"
+                "    pub unsafe fn from_mtl_texture_borrowed(\n"
+                "        device: &Device,\n"
+                "        native: &ProtocolObject<dyn MTLTexture>,\n"
+                "        required_usage: TextureUsage,\n"
+                "    ) -> Result<Self, Error> { loop {} }\n"
                 "    /// # Safety\n"
                 "    /// Caller validates texture metadata and GPU synchronization.\n"
                 "    pub unsafe fn as_mtl_texture(&self) -> &ProtocolObject<dyn MTLTexture> {\n"

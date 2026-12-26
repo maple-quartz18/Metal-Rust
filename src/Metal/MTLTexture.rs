@@ -276,6 +276,17 @@ impl Texture {
         Self { inner }
     }
 
+    /// Wraps an already-owned, audited FFI texture for backend integration.
+    ///
+    /// The native import, if any, has already occurred under the FFI safety
+    /// contract. This bridge transfers only the owned Rust wrapper; it never
+    /// accepts a native pointer and preserves the thread-bound policy.
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn __private_from_ffi(inner: metal_rust_ffi::Texture) -> Self {
+        Self::from_ffi(inner)
+    }
+
     /// Returns the texture width.
     #[must_use]
     pub fn width(&self) -> usize {

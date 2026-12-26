@@ -90,10 +90,18 @@ GENERATED_PUBLIC_MODULE = re.compile(r"^generated(?:_[A-Za-z0-9_]+)?$")
 # automatically derived traits; that is handled by --send-sync-policy.
 SEND_SYNC_IMPL_ALLOWLIST: dict[tuple[str, str], tuple[str, str]] = {}
 
-# The only public FFI escape hatches allowed to return objc2 protocol objects.
+# The only public FFI escape hatches allowed to accept or return objc2 protocol objects.
 # Keep each entry tied to an exact source path, Rust signature, and `# Safety`
 # contract. The safe facade must never re-export these methods.
 AUDITED_FFI_UNSAFE_METHODS: dict[tuple[str, str], tuple[str, str]] = {
+    ("Device", "from_mtl_device_borrowed"): (
+        "Metal/MTLDevice.rs",
+        "pubunsafefnfrom_mtl_device_borrowed(native:&ProtocolObject<dynMTLDevice>,)->Result<Self,Error>{",
+    ),
+    ("Texture", "from_mtl_texture_borrowed"): (
+        "Metal/MTLTexture.rs",
+        "pubunsafefnfrom_mtl_texture_borrowed(device:&Device,native:&ProtocolObject<dynMTLTexture>,required_usage:TextureUsage,)->Result<Self,Error>{",
+    ),
     ("Device", "as_mtl_device"): (
         "Metal/MTLDevice.rs",
         "pubunsafefnas_mtl_device(&self)->&ProtocolObject<dynMTLDevice>{",
@@ -590,7 +598,7 @@ def audit_ffi_public_boundary(ffi_root: Path) -> list[Finding]:
                     "ffi-audited-method",
                     lib_path,
                     1,
-                    f"exported `{method_key[0]}` is missing reviewed unsafe accessor `{method_key[1]}`",
+                    f"exported `{method_key[0]}` is missing reviewed unsafe interop method `{method_key[1]}`",
                 )
             )
     if marker_policy_used and not THREAD_BOUND_DEFINITION.search(
