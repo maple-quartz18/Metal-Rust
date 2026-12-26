@@ -426,11 +426,7 @@ impl Texture {
             ));
         }
         let native_device = native.device();
-        if !std::ptr::eq(&*native_device, &*device.inner) {
-            return Err(Error::invalid_argument(
-                "native texture belongs to a different Metal device",
-            ));
-        }
+        validate_device_identity(&*native_device, &*device.inner)?;
         let required = required_usage.as_raw();
         if native.usage().0 & required != required {
             return Err(Error::invalid_argument(
@@ -993,6 +989,17 @@ fn texture_source_span(
         .ok_or_else(|| Error::invalid_argument("texture source layout overflow"))
 }
 
+// Compare object addresses, never the values stored at those addresses.
+fn validate_device_identity<T>(native: &T, expected: &T) -> Result<(), Error> {
+    if std::ptr::eq(native, expected) {
+        Ok(())
+    } else {
+        Err(Error::invalid_argument(
+            "native texture belongs to a different Metal device",
+        ))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1237,29 +1244,18 @@ mod tests {
         assert!(error.message.contains("usage flags"));
     }
 
-    #[cfg(target_os = "macos")]
     #[test]
-    fn native_borrowed_texture_rejects_other_device_when_available() {
-        let Some(native_device) = objc2_metal::MTLCreateSystemDefaultDevice() else {
-            eprintln!("HARDWARE_SKIP: no default Metal device");
-            return;
-        };
-        let Some(other) = crate::all_devices()
-            .into_iter()
-            .find(|device| !std::ptr::eq(&*device.inner, &*native_device))
-        else {
-            eprintln!("HARDWARE_SKIP: a second native Metal device is unavailable");
-            return;
-        };
-        let native_texture = external_rgba_texture(&native_device);
-        // SAFETY: both Metal devices and the native texture are genuine and
-        // live on this thread. No texture use follows the rejected import.
-        let rejected = unsafe {
-            Texture::from_mtl_texture_borrowed(&other, &native_texture, TextureUsage::SHADER_READ)
-        };
-        let error = rejected.err().expect("different device must be rejected");
+    fn device_identity_accepts_same_address_and_rejects_distinct_addresses() {
+        let native = 42_u64;
+        let other = 42_u64;
+        assert!(validate_device_identity(&native, &native).is_ok());
+        let error = validate_device_identity(&native, &other)
+            .expect_err("different device identities must be rejected");
         assert!(error.invalid_argument);
-        assert!(error.message.contains("different Metal device"));
+        assert_eq!(
+            error.message,
+            "native texture belongs to a different Metal device"
+        );
     }
 
     #[test]

@@ -107,8 +107,9 @@ python3 -m unittest discover -s scripts/tests -q
 The added native cases exercise an externally generated RGBA8 pattern, native
 object identity, both owners' drop order, imported texture readback through an
 independent legacy queue, a Metal 4 consumer when available, and rejection of
-missing usage bits. The different-device negative case explicitly skips on
-systems without a second Metal device. The producer uses completed GPU work
+missing usage bits. A deterministic Rust test covers equal and distinct object
+addresses and the different-device error. A real two-device import has not
+been verified by this test. The producer uses completed GPU work
 and a CPU wait before the independent consumer queue; this is not an
 asynchronous shared-event production benchmark. The facade smoke separately
 checks the owned FFI-to-facade bridge, and compile-fail and auto-trait assertions
