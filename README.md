@@ -162,11 +162,10 @@ dependency does not become a production dependency of either crate.
 **Inbound interop is a roadmap item.** Importing arbitrary existing
 `objc2-metal` devices or textures into the safe facade needs an explicit
 audited retain/import adapter; a general public `from_raw_retained` constructor
-is not available today. A candidate integration is adding a MetalFX upscaler
-to an existing native renderer such as [BareMetalVI](https://github.com/BareMetalVI/BareMetalVI),
-while keeping its rendering path and reusing its color, depth, and motion-vector
-resources. This is an integration target, not a shipped integration, measured
-performance improvement, or claim of endorsement.
+is not available today. A potential use case is adding a MetalFX upscaler to an
+existing native renderer while preserving its rendering path and reusing its
+color, depth, and motion-vector resources. This remains an integration goal,
+not a shipped result or measured performance improvement.
 
 ## Runtime feature detection and fallback
 
