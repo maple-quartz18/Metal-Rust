@@ -17,7 +17,10 @@ changing its ownership model:
 The `metal-rust-ffi` crate owns Objective-C messages, retained references,
 framework conversions, and all unsafe blocks. Its public functions are safe
 but deliberately narrow: raw `objc2` objects, selectors, `NSError **`, and
-unchecked addresses cannot cross that boundary. The application-facing
+unchecked addresses cannot cross the ordinary safe boundary. Independently
+audited backend adapters may use the exact hidden native-object interop entry
+points; these remain unsafe at the FFI boundary and only owned wrappers cross
+into the facade. The application-facing
 `metal-rust` crate has `#![forbid(unsafe_code)]` and exposes only the checked
 facade.
 

@@ -27,8 +27,10 @@ use crate::metal::{
 use block2::RcBlock;
 use dispatch2::DispatchData;
 use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, Bool, MessageReceiver, NSObjectProtocol, ProtocolObject};
-use objc2::{msg_send, sel};
+use objc2::runtime::{
+    AnyObject, AnyProtocol, Bool, MessageReceiver, NSObjectProtocol, ProtocolObject,
+};
+use objc2::{Message, msg_send, sel};
 use objc2_foundation::{NSArray, NSError, NSString, NSURL};
 #[allow(deprecated)]
 use objc2_metal::{
@@ -139,6 +141,33 @@ impl Device {
             inner,
             _thread_bound: ThreadBound::new(),
         }
+    }
+
+    /// Retains a borrowed native Metal device for an audited backend adapter.
+    ///
+    /// This is an independent owned reference to the same native object, not a
+    /// transfer of the caller's reference or a new device allocation.
+    ///
+    /// # Safety
+    ///
+    /// The borrow must identify a genuine, live Metal device supplied by the
+    /// Apple framework, not an arbitrary Objective-C protocol implementation.
+    /// The caller must preserve the thread-bound contract of this wrapper and
+    /// the device/queue/resource identity and synchronization contracts of all
+    /// external work that uses the device. Protocol conformance alone does not
+    /// prove these conditions.
+    #[doc(hidden)]
+    pub unsafe fn from_mtl_device_borrowed(
+        native: &ProtocolObject<dyn MTLDevice>,
+    ) -> Result<Self, Error> {
+        let protocol = AnyProtocol::get(c"MTLDevice")
+            .ok_or_else(|| Error::unsupported("MTLDevice protocol is unavailable"))?;
+        if !native.conformsToProtocol(protocol) {
+            return Err(Error::invalid_argument(
+                "native object does not conform to MTLDevice",
+            ));
+        }
+        Ok(Self::from_inner(native.retain()))
     }
 
     /// Returns a borrowed reference to the underlying Metal device protocol object.

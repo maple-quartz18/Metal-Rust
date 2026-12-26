@@ -3,8 +3,10 @@
 ## Boundary
 
 `metal-rust` and its tests forbid unsafe Rust. `metal-rust-ffi` is the only
-crate where unsafe is permitted. The FFI crate still exposes safe functions;
-unsafe is an implementation detail and not an application requirement.
+crate where unsafe is permitted. The ordinary FFI surface exposes safe functions; unsafe is an implementation
+detail for ordinary facade applications. The exact, reviewed native-object
+interop methods are an exception for audited backend adapters only. Their
+unsafe signatures and safety contracts are allowlisted individually.
 
 ## Required invariants
 
@@ -20,7 +22,10 @@ invariant. In particular, wrappers must establish:
 
 No `Send` or `Sync` implementation is added without a framework-backed proof.
 No raw Objective-C pointer, selector, `NSError **`, or unchecked GPU address is
-part of the public facade.
+part of the public facade. Native imports accept typed borrowed protocol objects
+only at the FFI escape hatch, retain independently, and keep the thread-bound
+policy. See [native interop](NATIVE_INTEROP.md) for the requirements that remain
+the backend adapter's responsibility.
 
 ## Audit checks
 

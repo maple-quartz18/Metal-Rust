@@ -11,6 +11,10 @@ history even though its contribution policy intentionally follows DXMT.
   Its public API must still be safe and must not expose Objective-C pointers,
   selectors, retain/release operations, unchecked buffers, or raw `NSError`
   parameters.
+  The only exceptions are exact, hidden, unsafe backend interop methods in
+  `scripts/check-safety.py` with a reviewed `# Safety` contract. Inbound native
+  objects are typed borrows retained independently, never arbitrary pointers;
+  the facade may wrap only already-owned FFI values, preserving `ThreadBound`.
 - Every unsafe block needs an adjacent `SAFETY` comment stating the local
   invariant. Keep `unsafe_op_in_unsafe_fn = "deny"` enabled.
 - Keep framework directories and Apple API filenames aligned with metal-cpp.

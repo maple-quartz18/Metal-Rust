@@ -18,6 +18,17 @@ impl Device {
         Self { inner }
     }
 
+    /// Wraps an already-owned, audited FFI device for backend integration.
+    ///
+    /// The native import, if any, has already occurred under the FFI safety
+    /// contract. This bridge transfers only the owned Rust wrapper; it never
+    /// accepts a native pointer and preserves the thread-bound policy.
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn __private_from_ffi(inner: metal_rust_ffi::Device) -> Self {
+        Self::from_ffi(inner)
+    }
+
     /// Returns the audited implementation wrapper for a backend integration.
     ///
     /// This hidden bridge keeps the safe facade from exposing Objective-C

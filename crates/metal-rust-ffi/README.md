@@ -5,8 +5,10 @@ Audited Objective-C interoperability boundary used by
 
 This package exists separately so unsafe Objective-C message sends and
 ownership assumptions have a crate-level boundary. It does not re-export raw
-Objective-C objects or pointers, and its public Rust API is safe. Applications
+Objective-C bindings. Its ordinary Rust surface is safe; narrow hidden unsafe
+native-object interop methods exist only for audited backend adapters. Typed
+borrowed native devices and textures are retained independently. Applications
 should depend on `metal-rust` rather than using this implementation crate
-directly.
+directly except at that explicit adapter boundary.
 
 The source layout follows Apple's metal-cpp framework and header organization.

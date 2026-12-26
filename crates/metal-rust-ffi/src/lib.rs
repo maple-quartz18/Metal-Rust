@@ -45,6 +45,25 @@
 //! let _timestamps = heap.resolve(0..1);
 //! ```
 //!
+//! Native object adapters require an explicit unsafe block. Importing adds an
+//! independent retained reference and does not make an arbitrary pointer safe:
+//!
+//! ```compile_fail
+//! fn import_device(native: &objc2::runtime::ProtocolObject<dyn objc2_metal::MTLDevice>) {
+//!     let _ = metal_rust_ffi::Device::from_mtl_device_borrowed(native);
+//! }
+//! ```
+//!
+//! ```compile_fail
+//! fn import_texture(
+//!     device: &metal_rust_ffi::Device,
+//!     native: &objc2::runtime::ProtocolObject<dyn objc2_metal::MTLTexture>,
+//! ) {
+//!     let _ = metal_rust_ffi::Texture::from_mtl_texture_borrowed(
+//!         device, native, metal_rust_ffi::TextureUsage::SHADER_READ);
+//! }
+//! ```
+//!
 //! Native object accessors require an explicit unsafe block:
 //!
 //! ```compile_fail
